@@ -1,3 +1,4 @@
+import { simulate, uncovered, times, stores, days } from "./pharmacy-sim.mjs";
 import { monthDays, weekday, dailyMinutes, hoursLabel, shiftEnd, defaultShift, generatePlan, analyzePlan, validMonth, normalizeShiftTime, isPharmacist, reconcileRoster } from "./schedule.mjs";
 import { localDay } from "./model.mjs";
 
@@ -9,6 +10,33 @@ const fixedHolidays = ["01-01", "04-21", "05-01", "09-07", "10-12", "11-02", "11
 const option = (value, label, selected = false) => `<option value="${esc(value)}"${selected ? " selected" : ""}>${esc(label)}</option>`;
 
 export function setupSchedules({ api, notify, getData, getViewer, getRevision, sync }) {
+  const simCard = document.createElement("article");
+  simCard.className = "card";
+  simCard.hidden = true;
+  simCard.innerHTML = '<div class="card-heading"><h2>Simulador farmacêutico — Rede</h2></div><p class="task-meta">Prudente, Menezes e Oliveira · Seg–Sáb 07h–22h · Dom 08h–20h · 40h semanais. Cenário fictício, não publica escalas.</p><div class="filters"><label>Fixos<select id="pharmFlex"><option value="yes">Flexíveis entre filiais</option><option value="no">Exclusivos da origem</option></select></label><label>Folguistas<select id="pharmCount"><option>1</option><option selected>2</option><option>3</option></select></label><label>Semana de referência<select id="pharmWeek"><option value="0">A</option><option value="1">B</option></select></label><button type="button" class="btn btn-primary" id="pharmGenerate">Simular rede</button></div><div id="pharmPermissions"></div><div id="pharmResult" class="schedule-table-wrap" role="status"></div>';
+  $("scheduleError").before(simCard);
+  const showSim = () => {
+    const role = getViewer()?.role;
+    simCard.hidden = !["office","network_manager"].includes(role);
+    if(simCard.hidden) $("pharmResult").replaceChildren();
+  };
+  const renderPermissions = () => {
+    const n=6+Number($("pharmCount").value);
+    $("pharmPermissions").innerHTML='<details><summary>Filiais autorizadas por profissional (simulação)</summary>'+Array.from({length:n},(_,i)=>'<div><strong>'+ (i<6?stores[Math.floor(i/2)]+" "+(i%2?"Fechamento":"Abertura"):"Folguista "+(i-5))+'</strong> '+stores.map((s,j)=>'<label><input type="checkbox" data-pharm-person="'+i+'" value="'+j+'" checked> '+s+'</label>').join(" ")+'</div>').join("")+'</details>';
+  };
+  renderPermissions();
+  $("pharmCount").onchange=renderPermissions;
+  $("pharmGenerate").onclick = () => {
+    if(!["office","network_manager"].includes(getViewer()?.role)) return;
+    let result;
+    try {
+      const permissions=Array.from({length:6+Number($("pharmCount").value)},(_,i)=>Array.from(simCard.querySelectorAll('[data-pharm-person="'+i+'"]:checked'),el=>Number(el.value)));
+      result=simulate(Number($("pharmCount").value),Number($("pharmWeek").value),$("pharmFlex").value==="yes",permissions);
+    } catch(e) { $("pharmResult").textContent=e.message; return; }
+    const gaps = uncovered(result);
+    const fmt = m => String(Math.floor(m/60)).padStart(2,"0")+":"+String(m%60).padStart(2,"0");
+    $("pharmResult").innerHTML = '<p><strong>'+result.people.length+' profissionais · '+result.people.length*40+'h contratadas · 306h necessárias</strong></p><p class="schedule-issue">'+(gaps.length ? 'Simulação incompleta: '+gaps.length+' períodos sem assistência, '+hoursLabel(gaps.reduce((a,g)=>a+g.end-g.start,0))+' no total.' : 'Sem lacunas no cenário de horários testado. Revisão obrigatória de descansos entre semanas e habilitação CRF.')+'</p><table class="schedule-grid"><thead><tr><th>Profissional</th>'+days.map(d=>'<th>'+d+'</th>').join("")+'<th>Horas</th></tr></thead><tbody>'+result.people.map((p,i)=>'<tr><th>'+esc(p.name)+'</th>'+result.grid[i].map((slot,d)=>{if(!slot)return '<td>Folga</td>';const t=times(d,slot.side);return '<td>'+stores[slot.store]+(p.store>=0&&p.store!==slot.store?' · Rodízio':'')+'<small>'+t[0]+'–'+t[1]+'</small><small>Pausa '+t[2]+'–'+t[3]+'</small></td>';}).join("")+'<td>'+result.grid[i].filter(Boolean).length*8+'h</td></tr>').join("")+'</tbody></table><h3>Períodos sem cobertura</h3><ul>'+gaps.map(g=>'<li>'+days[g.day]+' · '+stores[g.store]+' · '+fmt(g.start)+'–'+fmt(g.end)+'</li>').join("")+'</ul><p class="task-meta">Um turno por profissional por dia. Não realiza fracionamento ou deslocamentos intradiários. Sem integração com cadastro, férias ou publicação. Sem validação de continuidade entre semanas.</p>';
+  };
   let plan;
   let context;
   let requestVersion = 0;
@@ -42,6 +70,7 @@ export function setupSchedules({ api, notify, getData, getViewer, getRevision, s
   const endpoint = () => `schedules?unit=${encodeURIComponent($("scheduleUnit").value)}`;
   const allowed = () => ["office", "network_manager", "manager"].includes(getViewer()?.role);
   function setupUnitOptions() {
+    showSim();
     const viewer = getViewer();
     const units = getData()?.units.filter(u => u.store) ?? [];
     const selected = $("scheduleUnit").value;
@@ -281,6 +310,6 @@ export function setupSchedules({ api, notify, getData, getViewer, getRevision, s
   };
   return {
     open() { if (!allowed()) return; setupUnitOptions(); if (!$("scheduleMonth").value) $("scheduleMonth").value = localDay().slice(0, 7) < "2026-12" ? "2026-12" : localDay().slice(0, 7); if (!plan || plan.unitId !== $("scheduleUnit").value) load(); else if (!busy && !refreshing && getRevision() !== context?.revision) refreshRoster(); },
-    accountChanged() { const viewer = getViewer(); const identity = `${viewer?.email}|${viewer?.role}|${viewer?.unitId}`; if (account !== identity) { account = identity; requestVersion++; plan = context = undefined; dirty = false; $("scheduleEditor").hidden = true; } },
+    accountChanged() { showSim(); const viewer = getViewer(); const identity = `${viewer?.email}|${viewer?.role}|${viewer?.unitId}`; if (account !== identity) { account = identity; requestVersion++; plan = context = undefined; dirty = false; $("scheduleEditor").hidden = true; } },
   };
 }
