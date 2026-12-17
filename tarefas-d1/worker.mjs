@@ -1,5 +1,6 @@
 import { selectDatabase } from "./database.mjs";
 import { handleAuth, sessionViewer } from "./auth.mjs";
+import { peopleRoute, hrRoute, recordPeopleChanges, assertRemovable } from "./rh.mjs";
 import { normalize, generateCashTasks, localDay, STATUSES, CHECKLIST } from "./public/model.mjs";
 import { validatePlan, analyzePlan, isPharmacist } from "./public/schedule.mjs";
 
@@ -148,16 +149,31 @@ function checkUnitAccess(data, viewer) {
   }
 }
 
+// Escopo de unidades de cada perfil: null = todas; caso contrário, só as unidades listadas.
+function unitScope(viewer) {
+  return networkAccess(viewer.role) ? null : [viewer.unitId];
+}
+
+const inScope = (scope, unitId) => scope === null || scope.includes(unitId);
+
 function snapshot(data, revision, viewer) {
   if (viewer.role === "office") return { data, revision, viewer };
-  const units = networkAccess(viewer.role) ? data.units : data.units.filter(unit => unit.id === viewer.unitId);
+  const scope = unitScope(viewer);
+  const units = data.units.filter(unit => inScope(scope, unit.id));
   const tasks = data.tasks.filter(task => canSee(task, data, viewer));
   const assignees = new Set(tasks.map(task => task.personId));
-  const people = data.people.filter(person => assignees.has(person.id)).map(person => ({
+  // Gestores recebem o cadastro básico da equipe do seu escopo; colaboradores, só os nomes das tarefas visíveis.
+  const roster = new Set(viewer.role === "employee" ? [] :
+    data.people.filter(person => inScope(scope, person.unitId)).map(person => person.id));
+  const people = data.people.filter(person => roster.has(person.id) || assignees.has(person.id)).map(person => roster.has(person.id) ? {
+    id: person.id, name: person.name, email: person.email, departmentId: person.departmentId ?? null, role: person.role,
+    unitId: person.unitId ?? null, jobTitle: person.jobTitle ?? "", preferredShiftId: person.preferredShiftId ?? null,
+    employmentStatus: person.employmentStatus ?? "Ativo"
+  } : {
     id: person.id, name: person.name, departmentId: person.departmentId, role: person.role, email: ""
-  }));
+  });
   const departmentIds = new Set([...tasks, ...people].map(record => record.departmentId));
-  const departments = data.departments.filter(dept => departmentIds.has(dept.id));
+  const departments = viewer.role === "employee" ? data.departments.filter(dept => departmentIds.has(dept.id)) : data.departments;
   return { data: { units, tasks, people, departments, cashRoutines: [], cashDepartmentId: null }, revision, viewer };
 }
 
@@ -298,6 +314,7 @@ async function writeState(request, db, viewer, taskId) {
     if (current.data.units.some(unit => !next.units.some(row => row.id === unit.id && row.store === unit.store))) {
       throw new HttpError(400, "Os códigos e tipos das unidades cadastradas precisam ser preservados.");
     }
+    await assertRemovable(db, current.data.people, next.people, HttpError);
     generateCashTasks(next, localDay());
   } else {
     const task = next.tasks.find(row => row.id === taskId);
@@ -320,6 +337,7 @@ async function writeState(request, db, viewer, taskId) {
   if (!await persist(db, current.revision, next)) {
     throw new HttpError(409, "Os dados mudaram. Feche a edição, sincronize e tente novamente.");
   }
+  if (taskId === null) await recordPeopleChanges(db, current.data.people, next.people, viewer.email);
   return json(snapshot(next, current.revision + 1, viewer));
 }
 
@@ -529,6 +547,14 @@ export default {
       }
       if (path === "/api/access-users" && ["GET", "POST", "PATCH"].includes(request.method)) {
         return await manageAccess(request, env.DB, viewer);
+      }
+      const deps = { load, persist, body, json, HttpError, snapshot, checkUnitAccess };
+      if (path === "/api/people" && request.method === "POST") return await peopleRoute(request, env.DB, viewer, null, deps);
+      const personPath = /^\/api\/people\/(\d+)$/.exec(path);
+      if (personPath && request.method === "PATCH") return await peopleRoute(request, env.DB, viewer, Number(personPath[1]), deps);
+      const hrPath = /^\/api\/rh\/pessoas\/(\d+)(?:\/(historico))?$/.exec(path);
+      if (hrPath && ["GET", "PUT", "POST"].includes(request.method)) {
+        return await hrRoute(request, env.DB, viewer, Number(hrPath[1]), hrPath[2] ?? null, deps);
       }
       if (path === "/api/state" && request.method === "GET") {
         const current = await readState(env.DB, viewer);

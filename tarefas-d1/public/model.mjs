@@ -5,6 +5,34 @@ const INITIAL_UNITS = [
   { id: "parque-sao-bernardo", name: "Parque São Bernardo", store: true },
   { id: "escritorio", name: "Escritório", store: false }
 ];
+const digitsOnly = value => typeof value === "string" ? value.replace(/\D/g, "") : "";
+
+function checkDigits(digits, weights) {
+  const sum = weights.reduce((total, weight, index) => total + Number(digits[index]) * weight, 0);
+  const rest = sum % 11;
+  return rest < 2 ? 0 : 11 - rest;
+}
+
+// Devolve só os 11 dígitos do CPF ou null quando os dígitos verificadores não conferem.
+export function cleanCpf(value) {
+  const digits = digitsOnly(value);
+  if (!/^\d{11}$/.test(digits) || /^(\d)\1{10}$/.test(digits)) return null;
+  const first = checkDigits(digits, [10, 9, 8, 7, 6, 5, 4, 3, 2]);
+  const second = checkDigits(digits, [11, 10, 9, 8, 7, 6, 5, 4, 3, 2]);
+  return Number(digits[9]) === first && Number(digits[10]) === second ? digits : null;
+}
+
+export function cleanCnpj(value) {
+  const digits = digitsOnly(value);
+  if (!/^\d{14}$/.test(digits) || /^(\d)\1{13}$/.test(digits)) return null;
+  const first = checkDigits(digits, [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]);
+  const second = checkDigits(digits, [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]);
+  return Number(digits[12]) === first && Number(digits[13]) === second ? digits : null;
+}
+
+export const formatCpf = cpf => cpf ? cpf.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, "$1.$2.$3-$4") : "";
+export const formatCnpj = cnpj => cnpj ? cnpj.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5") : "";
+
 export const unitNameKey = name => name.trim().toLocaleLowerCase("pt-BR");
 export const STATUSES = ["Pendente", "Em andamento", "Concluída"];
 const PRIORITIES = ["Baixa", "Média", "Alta", "Urgente"];
@@ -19,6 +47,11 @@ const saoPauloDate = new Intl.DateTimeFormat("en-CA", {
   timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit"
 });
 
+export function isDay(value) {
+  return typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    localDay(new Date(value + "T12:00:00Z")) === value;
+}
+
 export function localDay(date = new Date()) {
   return saoPauloDate.format(date);
 }
@@ -27,11 +60,6 @@ function dateOffset(days, day = localDay()) {
   const date = new Date(day + "T12:00:00Z");
   date.setUTCDate(date.getUTCDate() + days);
   return localDay(date);
-}
-
-function isDay(value) {
-  return typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
-    localDay(new Date(value + "T12:00:00Z")) === value;
 }
 
 export function normalize(raw) {
@@ -47,7 +75,9 @@ export function normalize(raw) {
   if (!Array.isArray(units) || units.some(unit => !unit ||
       typeof unit.id !== "string" || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(unit.id) ||
       unit.id === "none" || typeof unit.name !== "string" ||
-      !unit.name.trim() || unit.name.trim().length > 100 || typeof unit.store !== "boolean") ||
+      !unit.name.trim() || unit.name.trim().length > 100 || typeof unit.store !== "boolean" ||
+      (unit.cnpj !== undefined && unit.cnpj !== "" && cleanCnpj(unit.cnpj) !== unit.cnpj) ||
+      (unit.address !== undefined && (typeof unit.address !== "string" || unit.address.length > 200))) ||
       new Set(units.map(unit => unit.id)).size !== units.length ||
       new Set(units.map(unit => unitNameKey(unit.name))).size !== units.length) {
     throw new Error("Unidades inválidas");
@@ -90,7 +120,9 @@ export function normalize(raw) {
       new Set(schedules.map(plan => `${plan.unitId}:${plan.month}`)).size !== schedules.length) throw new Error("Escalas inválidas");
   schedules.forEach(validatePlan);
   return {
-    units: units.map(unit => ({ id: unit.id, name: unit.name.trim(), store: unit.store })),
+    units: units.map(unit => ({
+      id: unit.id, name: unit.name.trim(), store: unit.store, cnpj: unit.cnpj ?? "", address: (unit.address ?? "").trim()
+    })),
     departments: raw.departments,
     people: raw.people,
     tasks: raw.tasks.map(t => ({ ...t, unitId: t.unitId ?? null })),

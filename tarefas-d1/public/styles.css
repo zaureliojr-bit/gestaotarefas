@@ -130,3 +130,18 @@
 @media(max-width:1100px){.schedule-config{grid-template-columns:1fr}}
 @media(max-width:700px){.schedule-controls{grid-template-columns:1fr}.schedule-shift{grid-template-columns:repeat(2,minmax(0,1fr))}.schedule-rule{grid-template-columns:repeat(2,minmax(0,1fr))}.schedule-grid tr>th:first-child{min-width:148px}}
 @media print{body:has(#page-schedules.active) .sidebar,body:has(#page-schedules.active) .topbar,body:has(#page-schedules.active) .schedule-config,body:has(#page-schedules.active) .schedule-controls,body:has(#page-schedules.active) .schedule-actions,body:has(#page-schedules.active) .schedule-holidays,body:has(#page-schedules.active) #scheduleGenerate,body:has(#page-schedules.active) #scheduleValidation{display:none!important}body:has(#page-schedules.active) .content{max-width:none;padding:0}body:has(#page-schedules.active) .schedule-table-wrap{max-height:none;overflow:visible;border:0}body:has(#page-schedules.active) .schedule-grid{width:100%;min-width:0;font-size:6px}body:has(#page-schedules.active) .schedule-grid tr>th:first-child{min-width:70px;position:static}body:has(#page-schedules.active) .schedule-grid th,body:has(#page-schedules.active) .schedule-grid td{padding:1px}body:has(#page-schedules.active) .schedule-grid select{font-size:7px;width:100%;padding:0;appearance:none}body:has(#page-schedules.active) .schedule-grid .schedule-day{width:auto;min-width:12px}body:has(#page-schedules.active) .schedule-grid th small{font-size:6px}body:has(#page-schedules.active) .schedule-grid thead th{position:static}body:has(#page-schedules.active) .card{padding:4px;border:0}body:has(#page-schedules.active){print-color-adjust:exact;-webkit-print-color-adjust:exact}}
+
+/* Dados de RH */
+#hrDialog{width:min(780px,calc(100% - 28px));overflow:auto}
+#hrDialog .hr-body{padding:22px}
+#hrDialog form{padding:0}
+#hrDialog h3{font-size:13px;margin:22px 0 8px}
+.hr-note{font-size:12px;color:#475569;line-height:1.5;margin:0 0 6px}
+.hr-current{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:18px 0 4px}
+.hr-current div{border:1px solid var(--line);border-radius:10px;padding:12px}
+.hr-current span{display:block;font-size:10px;color:var(--muted)}
+.hr-current b{display:block;font-size:14px;margin-top:6px;overflow-wrap:anywhere}
+#hrHistory table{min-width:560px}
+.dialog label.inline-check{display:flex;align-items:center;gap:8px;font-weight:400}
+.dialog label.inline-check input{width:auto;margin:0}
+@media(max-width:700px){.hr-current{grid-template-columns:1fr}}
