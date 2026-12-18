@@ -54,7 +54,11 @@ export function selectDatabase(env, fetcher = (url, options) => fetch(url, optio
       clearTimeout(timer);
     }
     const entry = payload.results?.[0];
-    if (entry?.type !== "ok" || entry.response?.type !== "execute") throw new Error("Turso SQL failed");
+    if (entry?.type !== "ok" || entry.response?.type !== "execute") {
+      // A mensagem do SQLite (ex.: "no such table") não contém os valores enviados e ajuda no diagnóstico.
+      const detail = typeof entry?.error?.message === "string" ? ": " + entry.error.message.slice(0, 300) : "";
+      throw new Error("Turso SQL failed" + detail);
+    }
     const result = entry.response.result;
     const results = wantRows ? result.rows.map(row => Object.fromEntries(result.cols.map((col, i) => [col.name, decode(row[i])]))) : [];
     return { results, success: true, meta: { changes: result.affected_row_count } };

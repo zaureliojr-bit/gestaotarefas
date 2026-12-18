@@ -567,7 +567,11 @@ export default {
       return json({ error: "Rota não encontrada." }, 404);
     } catch (error) {
       if (error instanceof HttpError) return json({ error: error.message }, error.status);
-      console.error("Falha no módulo de tarefas:", request.method, path, error?.name);
+      if (/no such table: tarefas_rh_/.test(String(error?.message))) {
+        return json({ error: "As tabelas de RH ainda não existem no banco. Aplique a migração 0007_rh_funcionarios.sql (veja o README)." }, 503);
+      }
+      // Só a mensagem do erro, sem dados da requisição. Mensagens de SQL não incluem os valores gravados.
+      console.error("Falha no módulo de tarefas:", request.method, path, error?.name, String(error?.message ?? "").slice(0, 300));
       return json({ error: "O painel não conseguiu acessar os dados da rede." }, 500);
     }
   }
