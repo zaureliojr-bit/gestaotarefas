@@ -42,7 +42,9 @@ enviados com os dados gerais do painel. A regra de unidade é aplicada no
 servidor: o gestor só recebe e grava funcionários da própria unidade.
 
 Antes de publicar esta versão, aplique a migração `0007_rh_funcionarios.sql` com
-`npx wrangler d1 migrations apply DB --remote`.
+`npx wrangler d1 migrations apply DB --remote`. Se o Worker usa o Turso
+(variável `DATABASE_BACKEND=turso`), o comando do Wrangler não alcança esse banco:
+execute o conteúdo do arquivo no console SQL do Turso.
 
 O valor de salário serve ao controle gerencial e não substitui a folha oficial.
 
