@@ -17,3 +17,4 @@ jobs:
           node-version: '24'
       - run: node --test tarefas-d1/database.test.mjs
       - run: node tarefas-d1/teste.mjs
+      - run: node tarefas-d1/teste-rh.mjs

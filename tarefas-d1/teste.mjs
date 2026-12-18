@@ -69,6 +69,7 @@ async function request(auth, path = "state", method = "GET", payload, origin = d
 
 sql.exec(readFileSync(new URL("./migrations/0005_notas_e_tema.sql", import.meta.url), "utf8"));
 sql.exec(readFileSync(new URL("./migrations/0006_chat_geral.sql", import.meta.url), "utf8"));
+sql.exec(readFileSync(new URL("./migrations/0007_rh_funcionarios.sql", import.meta.url), "utf8"));
 assert.equal((await request(null, "chat")).status, 401);
 assert.equal((await request(disabled, "chat")).status, 403);
 const chatInput = { text: "Recado para a equipe", attachment: { name: "lista.csv", data: btoa("produto,preco") }, sendId: crypto.randomUUID() };
@@ -202,7 +203,7 @@ newData.cashRoutines.push({ unitId: newUnit.id, active: true, nextDay: new Intl.
 assert.equal((await request(manager, "state", "PUT", { revision: 2, data: newData })).status, 403);
 assert.equal((await request(office, "state", "PUT", { revision: 2, data: newData })).status, 200);
 const newView = (await request(newManager)).body;
-assert.deepEqual(newView.data.units, [newUnit]);
+assert.deepEqual(newView.data.units, [{ ...newUnit, cnpj: "", address: "" }]);
 assert.equal(newView.data.tasks.length, 2);
 assert.ok(newView.data.tasks.some(task => task.checklist));
 assert.ok(!(await request(manager)).body.data.units.some(unit => unit.id === newUnit.id));
@@ -261,7 +262,9 @@ const networkView = (await request(networkManager)).body;
 const officeView = (await request(office)).body;
 assert.deepEqual(networkView.data.units, officeView.data.units);
 assert.deepEqual(networkView.data.tasks, officeView.data.tasks);
-assert.ok(networkView.data.people.every(person => person.email === ""));
+// O gestor de rede vê o cadastro básico de todas as lojas, sem dados de RH.
+assert.deepEqual(networkView.data.people.map(person => person.id), officeView.data.people.map(person => person.id));
+assert.ok(networkView.data.people.every(person => !("cpf" in person) && !("salary" in person)));
 assert.equal((await request(networkManager, "access-users")).status, 403);
 assert.equal((await request(networkManager, "access-users", "POST", networkAccount)).status, 403);
 assert.equal((await request(networkManager, "access-users", "PATCH", networkAccount)).status, 403);

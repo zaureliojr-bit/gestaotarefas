@@ -1,4 +1,4 @@
-import { STATUSES, CHECKLIST, localDay, normalize, nextId, unitNameKey, importEmployees } from "./model.mjs";
+import { STATUSES, CHECKLIST, localDay, normalize, nextId, unitNameKey, importEmployees, looseKey, cleanCpf, cleanCnpj, formatCpf, formatCnpj } from "./model.mjs";
 import { setupSchedules } from "./schedule-ui.mjs";
 
 const $ = id => document.getElementById(id);
@@ -18,6 +18,8 @@ let revision;
 let saving = false;
 let loading = false;
 const isAdmin = () => viewer?.role === "office";
+// Escritório cadastra em qualquer unidade; gestor de unidade, só na própria. Gestor de rede apenas consulta.
+const canEditPeople = () => viewer?.role === "office" || viewer?.role === "manager";
 const accessRoles = { office: "Escritório", network_manager: "Gestor de rede", manager: "Gestor de unidade", employee: "Colaborador" };
 const scheduleUI = setupSchedules({ api, notify, getData: () => data, getViewer: () => viewer, getRevision: () => revision, sync });
 
@@ -59,6 +61,10 @@ function applySnapshot(snapshot) {
   $("greeting").textContent = "Visão geral das tarefas";
   $("accountAvatar").textContent = viewer.email.slice(0, 2).toUpperCase();
   document.querySelectorAll("[data-admin]").forEach(el => { el.hidden = !isAdmin(); });
+  const canPeople = ["office", "network_manager", "manager"].includes(viewer.role);
+  document.querySelectorAll("[data-people]").forEach(el => { el.hidden = !canPeople; });
+  document.querySelectorAll("[data-people-edit]").forEach(el => { el.hidden = !canEditPeople(); });
+  if (!canPeople && $("page-people").classList.contains("active")) showPage("overview");
   $("panel").hidden = false;
   $("syncGate").hidden = true;
   if (!isAdmin()) {
@@ -556,6 +562,8 @@ function renderUnits() {
   $("unitCards").innerHTML = data.units.map(unit =>
     `<article class="department-card"><h3>${esc(unit.name)}</h3>
       <div class="dept-stats">${unit.store ? "Loja" : "Administrativa"}</div>
+      ${unit.cnpj ? `<div class="dept-stats">CNPJ: ${esc(formatCnpj(unit.cnpj))}</div>` : ""}
+      ${unit.address ? `<div class="dept-stats">${esc(unit.address)}</div>` : ""}
       <div class="dept-stats">Código de acesso da unidade: <code>${esc(unit.id)}</code></div>
       <div class="department-actions"><button class="small-btn" data-edit-unit="${esc(unit.id)}">Editar</button></div>
     </article>`
@@ -569,6 +577,8 @@ function openUnit(unit) {
   $("unitName").value = unit?.name ?? "";
   $("unitType").value = unit?.store === false ? "office" : "store";
   $("unitType").disabled = Boolean(unit);
+  $("unitCnpj").value = formatCnpj(unit?.cnpj ?? "");
+  $("unitAddress").value = unit?.address ?? "";
   showMessage("unitError", "");
   $("unitDialog").showModal();
 }
@@ -589,10 +599,17 @@ $("unitForm").addEventListener("submit", async event => {
     return;
   }
   const store = $("unitType").value === "store";
+  const cnpjInput = $("unitCnpj").value.trim();
+  const cnpj = cnpjInput ? cleanCnpj(cnpjInput) : "";
+  if (cnpj === null) {
+    showMessage("unitError", "CNPJ inválido. Confira os dígitos.");
+    return;
+  }
+  const address = $("unitAddress").value.trim();
   if (await commit(next => {
     const unit = next.units.find(row => row.id === id);
-    if (unit) unit.name = name;
-    else next.units.push({ id: crypto.randomUUID(), name, store });
+    if (unit) Object.assign(unit, { name, cnpj, address });
+    else next.units.push({ id: crypto.randomUUID(), name, store, cnpj, address });
   }, id ? "Unidade atualizada." : "Unidade cadastrada.", "unitError")) {
     $("unitDialog").close();
   }
@@ -628,14 +645,16 @@ function renderPeople() {
   const job = $("filterPeopleJob").value;
   const query = $("searchPeople").value.trim().toLocaleLowerCase("pt-BR");
   const people = data.people.filter(p => (!unit || (unit === "none" ? !p.unitId : p.unitId === unit)) &&
-    (!status || (p.employmentStatus ?? "Ativo") === status) &&
+    (!status || (status === "incompleto" ? !p.preferredShiftId || !p.departmentId : (p.employmentStatus ?? "Ativo") === status)) &&
     (!job || unitNameKey(p.jobTitle ?? "") === job) && `${p.name} ${p.jobTitle ?? ""}`.toLocaleLowerCase("pt-BR").includes(query));
   $("peopleTable").innerHTML = people.map(p =>
     `<tr><td><b>${esc(p.name)}</b></td><td>${esc(unitName(p.unitId))}</td><td>${esc(p.jobTitle || "–")}</td><td>${p.preferredShiftId ? `Turno ${p.preferredShiftId}` : "A definir"}</td><td>${esc(p.employmentStatus ?? "Ativo")}</td><td>${esc(p.email || "–")}</td><td>${esc(deptName(p.departmentId))}</td>
-      <td>${esc(p.role)}</td><td><div class="person-actions">
-        <button class="small-btn" data-edit-person="${p.id}" aria-label="Editar funcionário ${esc(p.name)}">Editar</button>
-        <button class="small-btn" data-delete-person="${p.id}">Excluir</button>
-      </div></td></tr>`
+      <td>${esc(p.role)}</td><td><div class="person-actions">${[
+        isAdmin() || (viewer.role === "manager" && p.unitId === viewer.unitId)
+          ? `<button class="small-btn" data-edit-person="${p.id}" aria-label="Editar funcionário ${esc(p.name)}">Editar</button>` : "",
+        isAdmin() ? `<button class="small-btn" data-hr-person="${p.id}" aria-label="Dados de RH de ${esc(p.name)}">RH</button>` : "",
+        isAdmin() ? `<button class="small-btn" data-delete-person="${p.id}">Excluir</button>` : ""
+      ].join("") || "–"}</div></td></tr>`
   ).join("") || '<tr><td colspan="9" class="empty">Nenhum funcionário encontrado.</td></tr>';
 }
 $("searchPeople").oninput = renderPeople;
@@ -758,10 +777,14 @@ $("accessForm").addEventListener("submit", async event => {
 $("peopleTable").onclick = event => {
   const button = event.target.closest("button");
   if (!button) return;
-  const { editPerson, deletePerson } = button.dataset;
-  const id = Number(editPerson ?? deletePerson);
+  const { editPerson, deletePerson, hrPerson } = button.dataset;
+  const id = Number(editPerson ?? deletePerson ?? hrPerson);
   const person = data.people.find(p => p.id === id);
   if (!person) return;
+  if (hrPerson) {
+    openHr(id);
+    return;
+  }
   if (editPerson) {
     openPerson(person);
     return;
@@ -987,8 +1010,12 @@ function openPerson(person) {
   $("personName").value = person?.name ?? "";
   $("personEmail").value = person?.email ?? "";
   $("personDepartment").value = person?.departmentId ?? "";
-  $("personUnit").value = person ? person.unitId ?? "" : $("filterUnit").value === "none" ? "" : $("filterUnit").value;
+  const unitManager = viewer.role === "manager";
+  $("personUnit").value = unitManager ? viewer.unitId : person ? person.unitId ?? "" : $("filterUnit").value === "none" ? "" : $("filterUnit").value;
+  $("personUnit").disabled = unitManager;
   $("personJob").value = person?.jobTitle ?? "";
+  // Mudança de cargo e transferência ficam com o escritório, que registra o histórico.
+  $("personJob").disabled = unitManager && Boolean(person);
   $("personShift").innerHTML = '<option value="">A definir</option>' + Array.from({ length: 12 }, (_, i) => `<option value="${i + 1}">Turno ${i + 1}</option>`).join("");
   $("personShift").value = person?.preferredShiftId ?? "";
   $("personEmploymentStatus").value = person?.employmentStatus ?? "Ativo";
@@ -999,9 +1026,13 @@ function openPerson(person) {
 
 $("addPerson").onclick = () => openPerson();
 let importPeopleRows = [];
+let importUnits = [];
+let importReference = null;
 $("importPeople").onclick = () => {
   $("importPeopleForm").reset();
   importPeopleRows = [];
+  importUnits = [];
+  importReference = null;
   $("importPeopleMapping").replaceChildren();
   $("importPeopleSummary").textContent = "";
   $("confirmPeopleImport").disabled = true;
@@ -1010,6 +1041,8 @@ $("importPeople").onclick = () => {
 };
 $("importPeopleFile").onchange = async () => {
   importPeopleRows = [];
+  importUnits = [];
+  importReference = null;
   const mapping = $("importPeopleMapping");
   mapping.replaceChildren();
   $("confirmPeopleImport").disabled = true;
@@ -1018,15 +1051,29 @@ $("importPeopleFile").onchange = async () => {
   try {
     const file = $("importPeopleFile").files[0];
     if (!file || file.size > 500000) throw new Error("Selecione um arquivo de até 500 KB.");
-    const rows = JSON.parse(await file.text());
+    const parsed = JSON.parse(await file.text());
+    // Aceita a lista simples de funcionários ou o arquivo completo com lojas e dados de RH.
+    const rows = Array.isArray(parsed) ? parsed : parsed?.funcionarios;
+    const units = Array.isArray(parsed) ? [] : parsed?.unidades ?? [];
     if (!Array.isArray(rows) || !rows.length || rows.length > 1000 || rows.some(p =>
       !p || typeof p.name !== "string" || !p.name.trim() || p.name.length > 100 ||
       typeof p.unit !== "string" || !p.unit.trim() || p.unit.length > 100 ||
       typeof p.jobTitle !== "string" || p.jobTitle.length > 100 ||
-      typeof p.email !== "string" || p.email.length > 150 || (p.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(p.email)))) {
+      typeof p.email !== "string" || p.email.length > 150 || (p.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(p.email)) ||
+      (p.cpf != null && typeof p.cpf !== "string") || (p.admissao != null && typeof p.admissao !== "string") ||
+      (p.salarioCentavos != null && !Number.isSafeInteger(p.salarioCentavos)))) {
       throw new Error("Arquivo inválido. Confira os campos nome, unidade, cargo e e-mail.");
     }
+    if (!Array.isArray(units) || units.some(u => !u || typeof u.nome !== "string" ||
+        (u.cnpj != null && typeof u.cnpj !== "string") || (u.endereco != null && typeof u.endereco !== "string"))) {
+      throw new Error("Arquivo inválido. Confira os dados das unidades.");
+    }
+    const hasHr = rows.some(p => p.cpf || p.admissao || p.salarioCentavos);
+    if (hasHr && !isAdmin()) throw new Error("Somente o escritório importa dados de RH.");
+    if (hasHr && !/^\d{4}-\d{2}-\d{2}$/.test(parsed.dataReferencia ?? "")) throw new Error("Informe a data de referência da planilha no arquivo.");
     importPeopleRows = rows;
+    importUnits = units;
+    importReference = hasHr ? parsed.dataReferencia : null;
     for (const unit of new Set(rows.map(p => p.unit))) {
       const count = rows.filter(p => p.unit === unit).length;
       const label = document.createElement("label");
@@ -1041,25 +1088,78 @@ $("importPeopleFile").onchange = async () => {
       label.append(select);
       mapping.append(label);
     }
-    $("importPeopleSummary").textContent = `${rows.length} registros para revisar. Cadastros existentes serão aproveitados. A importação não cria acessos ao painel.`;
+    mapping.onchange = previewImport;
+    previewImport();
     $("confirmPeopleImport").disabled = false;
   } catch (error) {
     showMessage("importPeopleError", error.message);
   }
 };
+function importMapping() {
+  return new Map([...$("importPeopleMapping").querySelectorAll("select")].map(s => [s.dataset.sourceUnit, s.value]));
+}
+
+// Prévia: mostra quem seria criado como novo, para evitar duplicar alguém cadastrado com outro nome.
+function previewImport() {
+  const mapping = importMapping();
+  if ([...mapping.values()].some(id => !data.units.some(unit => unit.id === id))) {
+    $("importPeopleSummary").textContent = `${importPeopleRows.length} registros. Selecione a unidade de destino de cada loja para ver a prévia.`;
+    return;
+  }
+  const trial = structuredClone(data);
+  const known = new Set(trial.people.map(p => p.id));
+  const result = importEmployees(trial, importPeopleRows, mapping);
+  const created = trial.people.filter(p => !known.has(p.id)).map(p => p.name);
+  const hr = importReference ? ` Dados de RH: ${importPeopleRows.filter(p => p.cpf).length} CPFs, ${importPeopleRows.filter(p => p.admissao).length} admissões e ${importPeopleRows.filter(p => p.salarioCentavos).length} salários (referência ${importReference.split("-").reverse().join("/")}).` : "";
+  $("importPeopleSummary").textContent = `Prévia: ${result.imported} novos, ${result.updated} atualizados e ${result.skipped} sem alteração.` +
+    (created.length ? ` Novos: ${created.join(", ")}. Se alguém já existe com outro nome, corrija o nome antes de importar.` : "") +
+    (result.conflicts.length ? ` Com conflito de unidade: ${result.conflicts.join(", ")}.` : "") + hr +
+    " A importação não cria acessos ao painel.";
+}
+
+function findImported(row, mapping) {
+  const unitId = mapping.get(row.unit);
+  const email = row.email.trim().toLowerCase();
+  return (email && data.people.find(p => p.email.trim().toLowerCase() === email)) ||
+    data.people.find(p => p.unitId === unitId && looseKey(p.name) === looseKey(row.name));
+}
+
 $("importPeopleForm").onsubmit = async event => {
   event.preventDefault();
   if (!importPeopleRows.length) return;
-  const mapping = new Map([...$("importPeopleMapping").querySelectorAll("select")].map(s => [s.dataset.sourceUnit, s.value]));
+  const mapping = importMapping();
   if ([...mapping.values()].some(id => !data.units.some(unit => unit.id === id))) return showMessage("importPeopleError", "Selecione todas as unidades de destino.");
   if (new Set(mapping.values()).size !== mapping.size) return showMessage("importPeopleError", "Vincule cada loja de origem a uma unidade diferente.");
   const next = structuredClone(data);
-  const { imported, updated, skipped, conflicts } = importEmployees(next, importPeopleRows, mapping);
+  for (const source of importUnits) {
+    const unit = next.units.find(u => u.id === mapping.get(source.nome));
+    if (!unit) continue;
+    const cnpj = source.cnpj ? cleanCnpj(source.cnpj) : null;
+    if (cnpj) unit.cnpj = cnpj;
+    if (source.endereco?.trim()) unit.address = source.endereco.trim().slice(0, 200);
+  }
+  const { imported, updated, skipped, conflicts: names } = importEmployees(next, importPeopleRows, mapping);
+  const conflicts = names.map(name => `${name} (unidade ou e-mail diferente do cadastro)`);
   if (await saveData(next, "importPeopleError")) {
-    const summary = `${imported} novos, ${updated} atualizados e ${skipped} já cadastrados.`;
+    let summary = `${imported} novos, ${updated} atualizados e ${skipped} já cadastrados.`;
+    if (importReference) {
+      const registros = importPeopleRows.map(row => ({ row, person: findImported(row, mapping) }))
+        .filter(({ row, person }) => person && (row.cpf || row.admissao || row.salarioCentavos))
+        .map(({ row, person }) => ({ pessoaId: person.id, cpf: row.cpf || null, admissao: row.admissao || null, salario: row.salarioCentavos ?? null }));
+      try {
+        const hr = await api("rh/importar", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ referencia: importReference, registros })
+        });
+        summary += ` RH: ${hr.cadastros} cadastros e ${hr.salarios} salários registrados.`;
+        if (hr.avisos.length) conflicts.push(...hr.avisos.map(a => `${a.nome} (${a.motivo})`));
+      } catch (error) {
+        conflicts.push("dados de RH não importados: " + error.message);
+      }
+    }
     if (conflicts.length) {
       $("importPeopleSummary").textContent = summary;
-      showMessage("importPeopleError", `Revise os vínculos de unidade de: ${conflicts.join(", ")}. Os demais registros foram salvos.`);
+      showMessage("importPeopleError", `Revise: ${conflicts.join("; ")}. Os demais registros foram salvos.`);
     } else {
       $("importPeopleDialog").close();
       notify(summary);
@@ -1085,6 +1185,15 @@ $("personForm").addEventListener("submit", async event => {
     showMessage("personError", "Este e-mail já está cadastrado.");
     return;
   }
+  if (!isAdmin()) {
+    const fields = { name, email, departmentId, role, employmentStatus, preferredShiftId };
+    if (!id) fields.jobTitle = jobTitle;
+    if (await savePerson(id, fields)) {
+      $("personDialog").close();
+      notify(id ? "Funcionário atualizado." : "Funcionário cadastrado.");
+    }
+    return;
+  }
   if (await commit(next => {
     const person = next.people.find(p => p.id === id);
     const fields = { name, email, departmentId, role, unitId, jobTitle, employmentStatus, preferredShiftId };
@@ -1092,6 +1201,142 @@ $("personForm").addEventListener("submit", async event => {
     else next.people.push({ id: nextId(next.people), ...fields });
   }, id ? "Funcionário atualizado." : "Funcionário cadastrado.", "personError")) {
     $("personDialog").close();
+  }
+});
+
+// Gestor de unidade grava um funcionário por vez; o servidor confere a unidade.
+async function savePerson(id, person) {
+  if (saving || loading) {
+    showMessage("personError", "A sincronização está em andamento. Tente novamente.");
+    return false;
+  }
+  saving = true;
+  try {
+    applySnapshot(await api(id ? "people/" + id : "people", {
+      method: id ? "PATCH" : "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ revision, person })
+    }));
+    return true;
+  } catch (error) {
+    showMessage("personError", error.message);
+    return false;
+  } finally {
+    saving = false;
+  }
+}
+
+const hrKinds = { salario: "Salário", cargo: "Cargo", unidade: "Unidade" };
+const hrOrigins = { inicial: "Valor anterior ao histórico", cadastro: "Cadastro", alteracao: "Alteração", correcao: "Correção" };
+const money = cents => (cents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+const dayLabel = day => day ? day.split("-").reverse().join("/") : "Não informada";
+let hrPersonId = null;
+
+function hrValue(kind, value) {
+  if (value === null || value === undefined || value === "") return "–";
+  if (kind === "salario") return money(value);
+  return kind === "unidade" ? unitName(value) : value;
+}
+
+function parseMoney(text) {
+  let value = text.replace(/R\$|\s/g, "");
+  if (value.includes(",")) value = value.replace(/\./g, "").replace(",", ".");
+  if (!/^\d+(\.\d{1,2})?$/.test(value)) return null;
+  const cents = Math.round(Number(value) * 100);
+  return cents > 0 ? cents : null;
+}
+
+function renderHr(profile) {
+  hrPersonId = profile.pessoa.id;
+  $("hrDialogTitle").textContent = "Dados de RH · " + profile.pessoa.name;
+  $("hrCpf").value = formatCpf(profile.cadastro.cpf);
+  $("hrAdmission").value = profile.cadastro.admissao ?? "";
+  $("hrCurrent").innerHTML = Object.entries(hrKinds).map(([kind, label]) =>
+    `<div><span>${label} vigente</span><b>${esc(hrValue(kind, profile.vigente[kind]))}</b></div>`).join("");
+  $("hrHistory").innerHTML = Object.entries(hrKinds).map(([kind, label]) => {
+    const rows = [...profile.historico[kind]].reverse();
+    return `<h3>Histórico de ${label.toLowerCase()}</h3><div class="table-wrap"><table><thead><tr><th>Início</th><th>${label}</th><th>Origem</th><th>Motivo</th><th>Registrado por</th><th>Em</th></tr></thead><tbody>${
+      rows.map(row => `<tr><td>${esc(dayLabel(row.data_inicio))}</td><td><b>${esc(hrValue(kind, row.valor))}</b></td><td>${esc(hrOrigins[row.origem])}</td><td>${esc(row.motivo)}</td><td>${esc(row.registrado_por)}</td><td>${esc(new Date(row.registrado_em).toLocaleString("pt-BR"))}</td></tr>`).join("") ||
+      '<tr><td colspan="6" class="empty">Nenhum lançamento.</td></tr>'}</tbody></table></div>`;
+  }).join("");
+}
+
+function updateHrKind() {
+  const kind = $("hrKind").value;
+  $("hrUnitLabel").hidden = kind !== "unidade";
+  $("hrValueLabel").hidden = kind === "unidade";
+  $("hrValueCaption").textContent = kind === "salario" ? "Salário (R$)" : "Cargo";
+  $("hrValue").placeholder = kind === "salario" ? "Ex.: 1.950,00" : "Ex.: Farmacêutico";
+  $("hrValue").inputMode = kind === "salario" ? "decimal" : "text";
+}
+
+async function openHr(id) {
+  if (!isAdmin()) return;
+  try {
+    const profile = await api("rh/pessoas/" + id);
+    $("hrForm").reset();
+    $("hrHistoryForm").reset();
+    $("hrUnit").innerHTML = data.units.map(unit => `<option value="${esc(unit.id)}">${esc(unit.name)}</option>`).join("");
+    $("hrStart").value = localDay();
+    updateHrKind();
+    showMessage("hrError", "");
+    showMessage("hrHistoryError", "");
+    renderHr(profile);
+    $("hrDialog").showModal();
+  } catch (error) {
+    notify(error.message);
+  }
+}
+
+$("hrKind").onchange = updateHrKind;
+// Unidade e cargo podem ter mudado: atualiza o painel ao fechar.
+$("hrDialog").addEventListener("close", () => { hrPersonId = null; sync(); });
+
+$("hrForm").addEventListener("submit", async event => {
+  event.preventDefault();
+  const cpfInput = $("hrCpf").value.trim();
+  const cpf = cpfInput ? cleanCpf(cpfInput) : null;
+  if (cpfInput && !cpf) return showMessage("hrError", "CPF inválido. Confira os dígitos.");
+  const submit = event.submitter;
+  submit.disabled = true;
+  try {
+    renderHr(await api("rh/pessoas/" + hrPersonId, {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cpf, admissao: $("hrAdmission").value || null })
+    }));
+    showMessage("hrError", "");
+    notify("Dados de RH salvos.");
+  } catch (error) {
+    showMessage("hrError", error.message);
+  } finally {
+    submit.disabled = false;
+  }
+});
+
+$("hrHistoryForm").addEventListener("submit", async event => {
+  event.preventDefault();
+  const kind = $("hrKind").value;
+  let valor = kind === "unidade" ? $("hrUnit").value : $("hrValue").value.trim();
+  if (kind === "salario") {
+    valor = parseMoney(valor);
+    if (valor === null) return showMessage("hrHistoryError", "Informe o salário, por exemplo 1.950,00.");
+  }
+  const submit = event.submitter;
+  submit.disabled = true;
+  try {
+    renderHr(await api("rh/pessoas/" + hrPersonId + "/historico", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tipo: kind, valor, inicio: $("hrStart").value, motivo: $("hrReason").value, correcao: $("hrCorrection").checked })
+    }));
+    $("hrValue").value = "";
+    $("hrReason").value = "";
+    $("hrCorrection").checked = false;
+    showMessage("hrHistoryError", "");
+    notify("Lançamento registrado no histórico.");
+  } catch (error) {
+    showMessage("hrHistoryError", error.message);
+  } finally {
+    submit.disabled = false;
   }
 });
 

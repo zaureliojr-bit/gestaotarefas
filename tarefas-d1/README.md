@@ -6,9 +6,9 @@ API. A senha compartilhada do painel de pedidos segue no fluxo de pedidos.
 
 | Perfil | Acesso no módulo |
 |---|---|
-| `office` | Cadastra unidades, funcionários e departamentos, administra tarefas, rotinas e backup da rede |
-| `network_manager` | Acompanha e atualiza o status e os checklists de todas as unidades. A gestão de acessos é reservada ao Escritório. |
-| `manager` | Acompanha e atualiza o status e os checklists da unidade autorizada |
+| `office` | Cadastra unidades, funcionários e departamentos, administra tarefas, rotinas e backup da rede. É o único perfil com acesso aos dados de RH (CPF, admissão, salário e históricos) |
+| `network_manager` | Acompanha e atualiza o status e os checklists de todas as unidades e consulta o cadastro básico dos funcionários de todas as lojas, sem dados de RH. A gestão de acessos é reservada ao Escritório. |
+| `manager` | Acompanha e atualiza o status e os checklists da unidade autorizada. Cadastra e edita os dados básicos dos funcionários da própria unidade, sem alterar unidade nem cargo e sem ver dados de RH |
 | `employee` | Atualiza o status e os checklists das tarefas atribuídas a si na unidade autorizada |
 
 O cadastro de funcionário liga a tarefa ao e-mail do login. O perfil no cadastro
@@ -22,9 +22,45 @@ O novo usuário também precisa estar na política do Cloudflare Access com o
 mesmo e-mail. Use contas individuais e revogue as duas concessões quando
 alguém deixar a equipe. O primeiro acesso de Escritório ainda é criado no D1.
 
+## Dados de RH
+
+Abra **Funcionários → RH** com uma conta de Escritório para informar CPF e data
+de admissão e registrar o histórico de salário, cargo e unidade. Cada lançamento
+tem data de início e motivo. O histórico só aceita inclusões: o banco bloqueia
+alteração e exclusão. Para corrigir, registre um novo lançamento marcado como
+correção. O valor vigente é o lançamento com a data de início mais recente até
+hoje. Reajustes de salário podem ser programados com data futura. Mudanças de
+cargo e unidade são registradas na data em que acontecem.
+
+Quando o Escritório muda a unidade ou o cargo pelo cadastro do funcionário, a
+mudança também entra no histórico, com a data do dia. Se a pessoa ainda não
+tinha histórico, o valor anterior é guardado como "valor anterior ao histórico".
+Funcionários com dados de RH não podem ser excluídos. Use a situação Desligado.
+
+CPF, salário e históricos ficam em tabelas próprias (`tarefas_rh_*`) e não são
+enviados com os dados gerais do painel. A regra de unidade é aplicada no
+servidor: o gestor só recebe e grava funcionários da própria unidade.
+
+Antes de publicar esta versão, aplique a migração `0007_rh_funcionarios.sql` com
+`npx wrangler d1 migrations apply DB --remote`.
+
+O valor de salário serve ao controle gerencial e não substitui a folha oficial.
+
+### Importar a planilha de controle
+
+**Funcionários → Importar funcionários** aceita também o arquivo completo
+(`formato: drogalink-rh-1`), com `dataReferencia`, `unidades` (nome, CNPJ e
+endereço) e `funcionarios` (nome, unidade, cargo, e-mail, CPF, admissão e
+`salarioCentavos`). Os dados de RH só são aceitos para o Escritório. Antes de gravar,
+a janela mostra uma prévia com os funcionários que seriam criados como novos.
+Confira essa lista: um nome diferente do cadastro sem e-mail igual gera
+um cadastro duplicado. O salário entra no histórico com a data de referência
+da planilha e não é repetido quando o mesmo arquivo é importado de novo.
+Campos vazios não apagam dados já gravados.
+
 ## Validação local
 
-Use Node.js 24 e execute `node teste.mjs` nesta pasta. O teste usa SQLite em
+Use Node.js 24 e execute `node teste.mjs` e `node teste-rh.mjs` nesta pasta. O teste usa SQLite em
 memória, chaves de teste e requisições HTTP ao Worker. Nenhum dado real é usado.
 
 ## Publicar para o piloto

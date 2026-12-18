@@ -40,7 +40,7 @@
         <button class="nav-btn" data-page="tasks"><span>☷</span> Tarefas</button>
         <button class="nav-btn" data-page="units" data-admin><span>⌂</span> Unidades</button>
         <button class="nav-btn" data-page="departments" data-admin><span>▤</span> Departamentos</button>
-        <button class="nav-btn" data-page="people" data-admin><span>♙</span> Funcionários</button>
+        <button class="nav-btn" data-page="people" data-people><span>♙</span> Funcionários</button>
         <button class="nav-btn" data-page="access" data-admin><span>▣</span> Usuários e acessos</button>
         <button class="nav-btn" data-page="reports"><span>▥</span> Relatórios</button>
         <button class="nav-btn" data-page="schedules" data-schedule><span>▦</span> Escalas e folgas</button>
@@ -116,9 +116,9 @@
           <div class="department-cards" id="departmentCards"></div>
         </section>
 
-        <section class="page" id="page-people" data-admin>
-          <div class="page-heading"><div><h1>Funcionários</h1><p>Cadastre e organize os colaboradores por unidade.</p></div><div class="person-actions"><button class="btn btn-light" id="importPeople">Importar funcionários</button><button class="btn btn-primary" id="addPerson">＋ Novo funcionário</button></div></div>
-          <div class="filters"><input id="searchPeople" type="search" placeholder="Buscar por nome ou cargo" aria-label="Buscar funcionários"><select id="filterPeopleJob" aria-label="Cargo"><option value="">Todos os cargos</option></select><select id="filterPeopleStatus" aria-label="Situação"><option value="">Todas as situações</option><option>Ativo</option><option>Férias</option><option>Afastado</option><option>Desligado</option></select></div>
+        <section class="page" id="page-people" data-people>
+          <div class="page-heading"><div><h1>Funcionários</h1><p>Cadastre e organize os colaboradores por unidade.</p></div><div class="person-actions"><button class="btn btn-light" id="importPeople" data-admin>Importar funcionários</button><button class="btn btn-primary" id="addPerson" data-people-edit>＋ Novo funcionário</button></div></div>
+          <div class="filters"><input id="searchPeople" type="search" placeholder="Buscar por nome ou cargo" aria-label="Buscar funcionários"><select id="filterPeopleJob" aria-label="Cargo"><option value="">Todos os cargos</option></select><select id="filterPeopleStatus" aria-label="Situação"><option value="">Todas as situações</option><option>Ativo</option><option>Férias</option><option>Afastado</option><option>Desligado</option><option value="incompleto">Cadastro incompleto (turno ou departamento)</option></select></div>
           <article class="card table-wrap"><table><thead><tr><th>Nome</th><th>Unidade</th><th>Cargo</th><th>Turno padrão</th><th>Situação</th><th>E-mail</th><th>Departamento</th><th>Perfil</th><th>Ações</th></tr></thead><tbody id="peopleTable"></tbody></table></article>
         </section>
 
@@ -245,6 +245,8 @@
       <input type="hidden" id="unitId">
       <label>Nome da unidade<input id="unitName" required maxlength="100" placeholder="Ex.: Vila São Pedro"></label>
       <label>Tipo<select id="unitType"><option value="store">Loja</option><option value="office">Administrativa</option></select></label>
+      <label>CNPJ (opcional)<input id="unitCnpj" inputmode="numeric" maxlength="18" placeholder="00.000.000/0000-00"></label>
+      <label>Endereço (opcional)<input id="unitAddress" maxlength="200" placeholder="Rua, número, bairro, cidade"></label>
       <p id="unitError" class="form-error" role="alert" hidden></p>
       <div class="dialog-actions"><button type="button" class="btn btn-light" data-close="unitDialog">Cancelar</button><button class="btn btn-primary" type="submit">Salvar unidade</button></div>
     </form>
@@ -298,6 +300,35 @@
       <p id="importPeopleError" class="form-error" role="alert" hidden></p>
       <div class="dialog-actions"><button type="button" class="btn btn-light" data-close="importPeopleDialog">Cancelar</button><button id="confirmPeopleImport" class="btn btn-primary" type="submit" disabled>Importar</button></div>
     </form>
+  </dialog>
+  <dialog id="hrDialog" class="dialog" aria-labelledby="hrDialogTitle">
+    <div class="hr-body">
+      <div class="dialog-heading"><h2 id="hrDialogTitle">Dados de RH</h2><button type="button" class="close-btn" aria-label="Fechar" data-close="hrDialog">×</button></div>
+      <p class="hr-note">Visível somente para o Escritório. O histórico não pode ser alterado nem excluído. Para corrigir um lançamento, registre um novo marcado como correção.</p>
+      <form id="hrForm">
+        <div class="form-grid">
+          <label>CPF<input id="hrCpf" inputmode="numeric" maxlength="14" placeholder="000.000.000-00" autocomplete="off"></label>
+          <label>Data de admissão<input id="hrAdmission" type="date"></label>
+        </div>
+        <p id="hrError" class="form-error" role="alert" hidden></p>
+        <div class="dialog-actions"><button class="btn btn-primary" type="submit">Salvar CPF e admissão</button></div>
+      </form>
+      <div id="hrCurrent" class="hr-current"></div>
+      <form id="hrHistoryForm">
+        <h3>Novo lançamento no histórico</h3>
+        <div class="form-grid">
+          <label>Tipo<select id="hrKind"><option value="salario">Salário</option><option value="cargo">Cargo</option><option value="unidade">Unidade (transferência)</option></select></label>
+          <label>Data de início<input id="hrStart" type="date" required></label>
+        </div>
+        <label id="hrValueLabel"><span id="hrValueCaption">Salário (R$)</span><input id="hrValue" maxlength="100" autocomplete="off"></label>
+        <label id="hrUnitLabel" hidden>Nova unidade<select id="hrUnit"></select></label>
+        <label>Motivo<input id="hrReason" maxlength="200" required placeholder="Ex.: Reajuste anual, promoção, transferência"></label>
+        <label class="inline-check"><input type="checkbox" id="hrCorrection"> Correção de um lançamento anterior</label>
+        <p id="hrHistoryError" class="form-error" role="alert" hidden></p>
+        <div class="dialog-actions"><button class="btn btn-primary" type="submit">Registrar no histórico</button></div>
+      </form>
+      <div id="hrHistory"></div>
+    </div>
   </dialog>
   <div id="toast" class="toast" role="status"></div>
   <script type="module" src="app.js"></script>
