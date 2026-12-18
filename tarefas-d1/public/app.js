@@ -1,4 +1,4 @@
-import { STATUSES, CHECKLIST, localDay, normalize, nextId, unitNameKey, importEmployees, cleanCpf, cleanCnpj, formatCpf, formatCnpj } from "./model.mjs";
+import { STATUSES, CHECKLIST, localDay, normalize, nextId, unitNameKey, importEmployees, looseKey, cleanCpf, cleanCnpj, formatCpf, formatCnpj } from "./model.mjs";
 import { setupSchedules } from "./schedule-ui.mjs";
 
 const $ = id => document.getElementById(id);
@@ -1026,9 +1026,13 @@ function openPerson(person) {
 
 $("addPerson").onclick = () => openPerson();
 let importPeopleRows = [];
+let importUnits = [];
+let importReference = null;
 $("importPeople").onclick = () => {
   $("importPeopleForm").reset();
   importPeopleRows = [];
+  importUnits = [];
+  importReference = null;
   $("importPeopleMapping").replaceChildren();
   $("importPeopleSummary").textContent = "";
   $("confirmPeopleImport").disabled = true;
@@ -1037,6 +1041,8 @@ $("importPeople").onclick = () => {
 };
 $("importPeopleFile").onchange = async () => {
   importPeopleRows = [];
+  importUnits = [];
+  importReference = null;
   const mapping = $("importPeopleMapping");
   mapping.replaceChildren();
   $("confirmPeopleImport").disabled = true;
@@ -1045,15 +1051,29 @@ $("importPeopleFile").onchange = async () => {
   try {
     const file = $("importPeopleFile").files[0];
     if (!file || file.size > 500000) throw new Error("Selecione um arquivo de até 500 KB.");
-    const rows = JSON.parse(await file.text());
+    const parsed = JSON.parse(await file.text());
+    // Aceita a lista simples de funcionários ou o arquivo completo com lojas e dados de RH.
+    const rows = Array.isArray(parsed) ? parsed : parsed?.funcionarios;
+    const units = Array.isArray(parsed) ? [] : parsed?.unidades ?? [];
     if (!Array.isArray(rows) || !rows.length || rows.length > 1000 || rows.some(p =>
       !p || typeof p.name !== "string" || !p.name.trim() || p.name.length > 100 ||
       typeof p.unit !== "string" || !p.unit.trim() || p.unit.length > 100 ||
       typeof p.jobTitle !== "string" || p.jobTitle.length > 100 ||
-      typeof p.email !== "string" || p.email.length > 150 || (p.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(p.email)))) {
+      typeof p.email !== "string" || p.email.length > 150 || (p.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(p.email)) ||
+      (p.cpf != null && typeof p.cpf !== "string") || (p.admissao != null && typeof p.admissao !== "string") ||
+      (p.salarioCentavos != null && !Number.isSafeInteger(p.salarioCentavos)))) {
       throw new Error("Arquivo inválido. Confira os campos nome, unidade, cargo e e-mail.");
     }
+    if (!Array.isArray(units) || units.some(u => !u || typeof u.nome !== "string" ||
+        (u.cnpj != null && typeof u.cnpj !== "string") || (u.endereco != null && typeof u.endereco !== "string"))) {
+      throw new Error("Arquivo inválido. Confira os dados das unidades.");
+    }
+    const hasHr = rows.some(p => p.cpf || p.admissao || p.salarioCentavos);
+    if (hasHr && !isAdmin()) throw new Error("Somente o escritório importa dados de RH.");
+    if (hasHr && !/^\d{4}-\d{2}-\d{2}$/.test(parsed.dataReferencia ?? "")) throw new Error("Informe a data de referência da planilha no arquivo.");
     importPeopleRows = rows;
+    importUnits = units;
+    importReference = hasHr ? parsed.dataReferencia : null;
     for (const unit of new Set(rows.map(p => p.unit))) {
       const count = rows.filter(p => p.unit === unit).length;
       const label = document.createElement("label");
@@ -1068,25 +1088,78 @@ $("importPeopleFile").onchange = async () => {
       label.append(select);
       mapping.append(label);
     }
-    $("importPeopleSummary").textContent = `${rows.length} registros para revisar. Cadastros existentes serão aproveitados. A importação não cria acessos ao painel.`;
+    mapping.onchange = previewImport;
+    previewImport();
     $("confirmPeopleImport").disabled = false;
   } catch (error) {
     showMessage("importPeopleError", error.message);
   }
 };
+function importMapping() {
+  return new Map([...$("importPeopleMapping").querySelectorAll("select")].map(s => [s.dataset.sourceUnit, s.value]));
+}
+
+// Prévia: mostra quem seria criado como novo, para evitar duplicar alguém cadastrado com outro nome.
+function previewImport() {
+  const mapping = importMapping();
+  if ([...mapping.values()].some(id => !data.units.some(unit => unit.id === id))) {
+    $("importPeopleSummary").textContent = `${importPeopleRows.length} registros. Selecione a unidade de destino de cada loja para ver a prévia.`;
+    return;
+  }
+  const trial = structuredClone(data);
+  const known = new Set(trial.people.map(p => p.id));
+  const result = importEmployees(trial, importPeopleRows, mapping);
+  const created = trial.people.filter(p => !known.has(p.id)).map(p => p.name);
+  const hr = importReference ? ` Dados de RH: ${importPeopleRows.filter(p => p.cpf).length} CPFs, ${importPeopleRows.filter(p => p.admissao).length} admissões e ${importPeopleRows.filter(p => p.salarioCentavos).length} salários (referência ${importReference.split("-").reverse().join("/")}).` : "";
+  $("importPeopleSummary").textContent = `Prévia: ${result.imported} novos, ${result.updated} atualizados e ${result.skipped} sem alteração.` +
+    (created.length ? ` Novos: ${created.join(", ")}. Se alguém já existe com outro nome, corrija o nome antes de importar.` : "") +
+    (result.conflicts.length ? ` Com conflito de unidade: ${result.conflicts.join(", ")}.` : "") + hr +
+    " A importação não cria acessos ao painel.";
+}
+
+function findImported(row, mapping) {
+  const unitId = mapping.get(row.unit);
+  const email = row.email.trim().toLowerCase();
+  return (email && data.people.find(p => p.email.trim().toLowerCase() === email)) ||
+    data.people.find(p => p.unitId === unitId && looseKey(p.name) === looseKey(row.name));
+}
+
 $("importPeopleForm").onsubmit = async event => {
   event.preventDefault();
   if (!importPeopleRows.length) return;
-  const mapping = new Map([...$("importPeopleMapping").querySelectorAll("select")].map(s => [s.dataset.sourceUnit, s.value]));
+  const mapping = importMapping();
   if ([...mapping.values()].some(id => !data.units.some(unit => unit.id === id))) return showMessage("importPeopleError", "Selecione todas as unidades de destino.");
   if (new Set(mapping.values()).size !== mapping.size) return showMessage("importPeopleError", "Vincule cada loja de origem a uma unidade diferente.");
   const next = structuredClone(data);
-  const { imported, updated, skipped, conflicts } = importEmployees(next, importPeopleRows, mapping);
+  for (const source of importUnits) {
+    const unit = next.units.find(u => u.id === mapping.get(source.nome));
+    if (!unit) continue;
+    const cnpj = source.cnpj ? cleanCnpj(source.cnpj) : null;
+    if (cnpj) unit.cnpj = cnpj;
+    if (source.endereco?.trim()) unit.address = source.endereco.trim().slice(0, 200);
+  }
+  const { imported, updated, skipped, conflicts: names } = importEmployees(next, importPeopleRows, mapping);
+  const conflicts = names.map(name => `${name} (unidade ou e-mail diferente do cadastro)`);
   if (await saveData(next, "importPeopleError")) {
-    const summary = `${imported} novos, ${updated} atualizados e ${skipped} já cadastrados.`;
+    let summary = `${imported} novos, ${updated} atualizados e ${skipped} já cadastrados.`;
+    if (importReference) {
+      const registros = importPeopleRows.map(row => ({ row, person: findImported(row, mapping) }))
+        .filter(({ row, person }) => person && (row.cpf || row.admissao || row.salarioCentavos))
+        .map(({ row, person }) => ({ pessoaId: person.id, cpf: row.cpf || null, admissao: row.admissao || null, salario: row.salarioCentavos ?? null }));
+      try {
+        const hr = await api("rh/importar", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ referencia: importReference, registros })
+        });
+        summary += ` RH: ${hr.cadastros} cadastros e ${hr.salarios} salários registrados.`;
+        if (hr.avisos.length) conflicts.push(...hr.avisos.map(a => `${a.nome} (${a.motivo})`));
+      } catch (error) {
+        conflicts.push("dados de RH não importados: " + error.message);
+      }
+    }
     if (conflicts.length) {
       $("importPeopleSummary").textContent = summary;
-      showMessage("importPeopleError", `Revise os vínculos de unidade de: ${conflicts.join(", ")}. Os demais registros foram salvos.`);
+      showMessage("importPeopleError", `Revise: ${conflicts.join("; ")}. Os demais registros foram salvos.`);
     } else {
       $("importPeopleDialog").close();
       notify(summary);

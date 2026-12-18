@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import worker from "./worker.mjs";
-import { localDay, cleanCpf, cleanCnpj } from "./public/model.mjs";
+import { localDay, cleanCpf, cleanCnpj, importEmployees } from "./public/model.mjs";
 
 const sql = new DatabaseSync(":memory:");
 for (const file of readdirSync(new URL("./migrations/", import.meta.url)).sort()) {
@@ -66,6 +66,13 @@ assert.equal(cleanCpf("529.982.247-24"), null);
 assert.equal(cleanCpf("111.111.111-11"), null);
 assert.equal(cleanCnpj("11.222.333/0001-81"), "11222333000181");
 assert.equal(cleanCnpj("11.222.333/0001-80"), null);
+
+// Cargo com outra grafia não é tratado como mudança na importação.
+{
+  const sample = { people: [{ id: 1, name: "Ana", email: "", unitId: "u1", jobTitle: "Farmacêutico" }] };
+  const result = importEmployees(sample, [{ name: "ANA", unit: "Loja", jobTitle: "FARMACEUTICO", email: "" }], new Map([["Loja", "u1"]]));
+  assert.deepEqual([result.skipped, sample.people[0].jobTitle], [1, "Farmacêutico"]);
+}
 
 // Cadastro inicial pelo escritório, com CNPJ e endereço da loja.
 const initial = await state("office");
@@ -192,5 +199,31 @@ office = await state("office");
 const removal = await call("office", "state", "PUT", { revision: office.revision, data: { ...office.data, people: office.data.people.filter(p => p.id !== 1) } });
 assert.equal(removal.status, 409);
 assert.match(removal.body.error, /Desligado/);
+
+// Importação em lote da planilha de controle.
+const bulk = registros => call("office", "rh/importar", "POST", { referencia: "2026-12-16", registros });
+assert.equal((await call("gestorA", "rh/importar", "POST", { referencia: "2026-12-16", registros: [{ pessoaId: 2 }] })).status, 403);
+assert.equal((await call("office", "rh/importar", "POST", { referencia: "2099-01-01", registros: [{ pessoaId: 2 }] })).status, 400);
+let imported = await bulk([
+  { pessoaId: 2, cpf: "111.444.777-35", admissao: "2024-05-02", salario: 551700 },
+  { pessoaId: 50, cpf: "529.982.247-25", admissao: null, salario: 271500 },
+  { pessoaId: carla.id, cpf: "123.456.789-00", admissao: "2026-13-01", salario: null },
+  { pessoaId: 999, cpf: null }
+]);
+assert.equal(imported.status, 200);
+assert.equal(imported.body.cadastros, 1);
+assert.equal(imported.body.salarios, 2);
+assert.equal(imported.body.avisos.length, 4);
+assert.ok(imported.body.avisos.some(a => /já cadastrado para Ana/.test(a.motivo)));
+let bruno = (await call("office", "rh/pessoas/2")).body;
+assert.equal(bruno.cadastro.cpf, "11144477735");
+assert.equal(bruno.vigente.salario, 551700);
+// Reimportar o mesmo arquivo não duplica o salário; campo vazio não apaga o que já existe.
+imported = await bulk([{ pessoaId: 2, cpf: null, admissao: null, salario: 551700 }]);
+assert.equal(imported.body.salarios, 0);
+bruno = (await call("office", "rh/pessoas/2")).body;
+assert.equal(bruno.historico.salario.length, 1);
+assert.equal(bruno.cadastro.cpf, "11144477735");
+assert.equal(bruno.cadastro.admissao, "2024-05-02");
 
 console.log("OK: permissões por loja, cadastro pelo gestor, CPF, admissão, históricos de salário, cargo e unidade, CNPJ e endereço.");

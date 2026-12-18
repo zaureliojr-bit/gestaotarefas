@@ -205,6 +205,86 @@ async function syncCurrent(db, personId, kind, deps) {
   throw new HttpError(409, "O histórico foi gravado, mas o cadastro mudou ao mesmo tempo. Sincronize e confira a unidade e o cargo.");
 }
 
+// Importação em lote de CPF, admissão e salário vigente (planilha de controle). Somente o escritório.
+// Campos vazios não apagam dados já gravados. Um salário igual ao vigente não gera novo lançamento,
+// então importar o mesmo arquivo duas vezes não duplica o histórico.
+export async function hrImport(request, db, viewer, deps) {
+  const { load, body, json, HttpError } = deps;
+  if (viewer.role !== "office") throw new HttpError(403, "Os dados de RH são reservados ao escritório.");
+  const input = await body(request);
+  const reference = input.referencia;
+  if (!isDay(reference) || reference > localDay()) throw new HttpError(400, "Informe a data de referência da planilha.");
+  if (!Array.isArray(input.registros) || !input.registros.length || input.registros.length > 1000) {
+    throw new HttpError(400, "Envie de 1 a 1.000 registros.");
+  }
+  const { data } = await load(db);
+  const people = new Map(data.people.map(person => [person.id, person]));
+  const skipped = [];
+  const records = [];
+  const seen = new Set();
+  const cpfs = new Map();
+  for (const row of input.registros) {
+    const person = people.get(row?.pessoaId);
+    if (!person || seen.has(person.id)) {
+      skipped.push({ nome: person?.name ?? "Registro", motivo: person ? "Funcionário repetido no arquivo." : "Funcionário não encontrado." });
+      continue;
+    }
+    seen.add(person.id);
+    const cpf = row.cpf ? cleanCpf(row.cpf) : null;
+    const admission = isDay(row.admissao) ? row.admissao : null;
+    const salary = Number.isSafeInteger(row.salario) && row.salario > 0 && row.salario <= MAX_SALARY_CENTS ? row.salario : null;
+    if (row.cpf && !cpf) skipped.push({ nome: person.name, motivo: "CPF inválido. O CPF não foi gravado." });
+    if (row.admissao && !admission) skipped.push({ nome: person.name, motivo: "Data de admissão inválida. A data não foi gravada." });
+    if (row.salario != null && salary === null) skipped.push({ nome: person.name, motivo: "Salário inválido. O salário não foi gravado." });
+    const record = { p: person.id, c: cpf, a: admission, s: salary, name: person.name };
+    if (cpf) {
+      if (cpfs.has(cpf)) {
+        skipped.push({ nome: person.name, motivo: `CPF repetido no arquivo (também em ${cpfs.get(cpf).name}). O CPF não foi gravado.` });
+        cpfs.get(cpf).c = null;
+        record.c = null;
+      } else cpfs.set(cpf, record);
+    }
+    records.push(record);
+  }
+  if (cpfs.size) {
+    const { results } = await db.prepare(
+      "SELECT pessoa_id, cpf FROM tarefas_rh_funcionarios WHERE cpf IN (SELECT value FROM json_each(?))"
+    ).bind(JSON.stringify([...cpfs.keys()])).all();
+    for (const row of results) {
+      const record = cpfs.get(row.cpf);
+      if (record.c && record.p !== row.pessoa_id) {
+        skipped.push({ nome: record.name, motivo: `CPF já cadastrado para ${people.get(row.pessoa_id)?.name ?? "outro funcionário"}. O CPF não foi gravado.` });
+        record.c = null;
+      }
+    }
+  }
+  const now = Date.now();
+  const profiles = records.filter(record => record.c || record.a).map(({ p, c, a }) => ({ p, c, a }));
+  if (profiles.length) {
+    await db.prepare(
+      `INSERT INTO tarefas_rh_funcionarios (pessoa_id, cpf, data_admissao, atualizado_por, atualizado_em)
+       SELECT json_extract(value, '$.p'), json_extract(value, '$.c'), json_extract(value, '$.a'), ?, ? FROM json_each(?) WHERE true
+       ON CONFLICT(pessoa_id) DO UPDATE SET cpf = COALESCE(excluded.cpf, cpf),
+         data_admissao = COALESCE(excluded.data_admissao, data_admissao),
+         atualizado_por = excluded.atualizado_por, atualizado_em = excluded.atualizado_em`
+    ).bind(viewer.email, now, JSON.stringify(profiles)).run();
+  }
+  const withSalary = records.filter(record => record.s);
+  let salaries = 0;
+  if (withSalary.length) {
+    const { results } = await db.prepare(
+      `SELECT id, pessoa_id, valor_centavos AS valor, data_inicio FROM tarefas_rh_salarios
+       WHERE pessoa_id IN (SELECT value FROM json_each(?))`
+    ).bind(JSON.stringify(withSalary.map(record => record.p))).all();
+    const rows = withSalary.filter(record =>
+      current(results.filter(row => row.pessoa_id === record.p), reference)?.valor !== record.s
+    ).map(record => ({ p: record.p, v: record.s, d: reference, o: "alteracao", m: "Importação da planilha de controle" }));
+    await insertRows(db, "salario", rows, viewer.email, now);
+    salaries = rows.length;
+  }
+  return json({ cadastros: profiles.length, salarios: salaries, avisos: skipped });
+}
+
 // Dados de RH (CPF, admissão, salário e históricos): somente o escritório.
 export async function hrRoute(request, db, viewer, personId, action, deps) {
   const { load, body, json, HttpError } = deps;

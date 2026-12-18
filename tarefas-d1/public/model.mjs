@@ -34,6 +34,8 @@ export const formatCpf = cpf => cpf ? cpf.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})
 export const formatCnpj = cnpj => cnpj ? cnpj.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5") : "";
 
 export const unitNameKey = name => name.trim().toLocaleLowerCase("pt-BR");
+// Comparação de nomes e cargos na importação: ignora maiúsculas, acentos e espaços repetidos.
+export const looseKey = value => unitNameKey(value).normalize("NFD").replace(/\p{M}/gu, "").replace(/\s+/g, " ");
 export const STATUSES = ["Pendente", "Em andamento", "Concluída"];
 const PRIORITIES = ["Baixa", "Média", "Alta", "Urgente"];
 export const CHECKLIST = [
@@ -48,8 +50,9 @@ const saoPauloDate = new Intl.DateTimeFormat("en-CA", {
 });
 
 export function isDay(value) {
-  return typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
-    localDay(new Date(value + "T12:00:00Z")) === value;
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(value + "T12:00:00Z");
+  return !Number.isNaN(date.getTime()) && localDay(date) === value;
 }
 
 export function localDay(date = new Date()) {
@@ -171,7 +174,7 @@ export function importEmployees(data, rows, mapping) {
     const name = row.name.trim();
     const email = row.email.trim().toLowerCase();
     const jobTitle = row.jobTitle.trim();
-    const byName = data.people.find(p => p.unitId === unitId && unitNameKey(p.name) === unitNameKey(name));
+    const byName = data.people.find(p => p.unitId === unitId && looseKey(p.name) === looseKey(name));
     const byEmail = email && data.people.find(p => p.email.trim().toLowerCase() === email);
     if ((byEmail && ((byName && byName.id !== byEmail.id) || (byEmail.unitId && byEmail.unitId !== unitId))) ||
         (byName && email && byName.email && byName.email.trim().toLowerCase() !== email)) {
@@ -180,12 +183,14 @@ export function importEmployees(data, rows, mapping) {
     }
     const existing = byEmail || byName;
     if (existing) {
-      if (existing.unitId === unitId && existing.jobTitle === jobTitle && (existing.email || "") === (email || existing.email)) {
+      // Diferença só de maiúsculas ou acentos não conta como mudança de cargo.
+      const sameJob = !jobTitle || looseKey(existing.jobTitle ?? "") === looseKey(jobTitle);
+      if (existing.unitId === unitId && sameJob && (existing.email || "") === (email || existing.email)) {
         skipped++;
         continue;
       }
       existing.unitId = unitId;
-      existing.jobTitle = jobTitle;
+      if (!sameJob) existing.jobTitle = jobTitle;
       if (!existing.email && email) existing.email = email;
       updated++;
       continue;

@@ -145,3 +145,4 @@
 .dialog label.inline-check{display:flex;align-items:center;gap:8px;font-weight:400}
 .dialog label.inline-check input{width:auto;margin:0}
 @media(max-width:700px){.hr-current{grid-template-columns:1fr}}
+#importPeopleSummary{font-size:12px;line-height:1.5;color:#475569}

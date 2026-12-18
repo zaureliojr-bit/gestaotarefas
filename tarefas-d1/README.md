@@ -46,6 +46,18 @@ Antes de publicar esta versão, aplique a migração `0007_rh_funcionarios.sql` 
 
 O valor de salário serve ao controle gerencial e não substitui a folha oficial.
 
+### Importar a planilha de controle
+
+**Funcionários → Importar funcionários** aceita também o arquivo completo
+(`formato: drogalink-rh-1`), com `dataReferencia`, `unidades` (nome, CNPJ e
+endereço) e `funcionarios` (nome, unidade, cargo, e-mail, CPF, admissão e
+`salarioCentavos`). Os dados de RH só são aceitos para o Escritório. Antes de gravar,
+a janela mostra uma prévia com os funcionários que seriam criados como novos.
+Confira essa lista: um nome diferente do cadastro sem e-mail igual gera
+um cadastro duplicado. O salário entra no histórico com a data de referência
+da planilha e não é repetido quando o mesmo arquivo é importado de novo.
+Campos vazios não apagam dados já gravados.
+
 ## Validação local
 
 Use Node.js 24 e execute `node teste.mjs` e `node teste-rh.mjs` nesta pasta. O teste usa SQLite em

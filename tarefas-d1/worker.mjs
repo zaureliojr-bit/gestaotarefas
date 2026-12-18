@@ -1,6 +1,6 @@
 import { selectDatabase } from "./database.mjs";
 import { handleAuth, sessionViewer } from "./auth.mjs";
-import { peopleRoute, hrRoute, recordPeopleChanges, assertRemovable } from "./rh.mjs";
+import { peopleRoute, hrRoute, hrImport, recordPeopleChanges, assertRemovable } from "./rh.mjs";
 import { normalize, generateCashTasks, localDay, STATUSES, CHECKLIST } from "./public/model.mjs";
 import { validatePlan, analyzePlan, isPharmacist } from "./public/schedule.mjs";
 
@@ -552,6 +552,7 @@ export default {
       if (path === "/api/people" && request.method === "POST") return await peopleRoute(request, env.DB, viewer, null, deps);
       const personPath = /^\/api\/people\/(\d+)$/.exec(path);
       if (personPath && request.method === "PATCH") return await peopleRoute(request, env.DB, viewer, Number(personPath[1]), deps);
+      if (path === "/api/rh/importar" && request.method === "POST") return await hrImport(request, env.DB, viewer, deps);
       const hrPath = /^\/api\/rh\/pessoas\/(\d+)(?:\/(historico))?$/.exec(path);
       if (hrPath && ["GET", "PUT", "POST"].includes(request.method)) {
         return await hrRoute(request, env.DB, viewer, Number(hrPath[1]), hrPath[2] ?? null, deps);
