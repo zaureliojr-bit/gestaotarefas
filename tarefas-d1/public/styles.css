@@ -189,3 +189,8 @@
 .document-actions{white-space:nowrap}
 .document-actions .small-btn{text-decoration:none;display:inline-block;margin:2px 0}
 @media(max-width:700px){.document-filters{grid-template-columns:1fr}.document-actions{white-space:normal}}
+/* Filtros de tarefas: de quem, busca, status, departamento, prazo */
+.task-filters{grid-template-columns:minmax(0,1.3fr) minmax(0,1.5fr) repeat(3,minmax(0,1.1fr))}
+.task-filters #filterTaskPerson{font-weight:700;color:var(--blue)}
+@media(max-width:1100px){.task-filters{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:700px){.task-filters{grid-template-columns:1fr}}

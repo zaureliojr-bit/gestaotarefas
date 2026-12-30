@@ -99,7 +99,8 @@
 
         <section class="page" id="page-tasks">
           <div class="page-heading"><div><h1>Tarefas</h1><p>Crie, distribua e acompanhe as atividades.</p></div><button class="btn btn-primary" id="newTask" data-admin>＋ Nova tarefa</button></div>
-          <div class="filters card">
+          <div class="filters card task-filters">
+            <select id="filterTaskPerson" aria-label="De quem são as tarefas"></select>
             <input id="searchTasks" type="search" aria-label="Buscar tarefas" placeholder="Buscar por tarefa ou responsável">
             <select id="filterStatus" aria-label="Filtrar por status"><option value="">Pendentes e em andamento</option><option>Pendente</option><option>Em andamento</option><option>Concluída</option></select>
             <select id="filterDepartment" aria-label="Filtrar por departamento"><option value="">Todos os departamentos</option></select>
