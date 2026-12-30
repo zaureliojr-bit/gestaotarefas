@@ -290,6 +290,18 @@ async function manageAccess(request, db, viewer) {
   return json({ user: { email, perfil, unidade, ativo } });
 }
 
+// A lista de excluídos é mantida pelo servidor: quem sai do cadastro entra nela, e só sai dela ao ser restaurado.
+// Assim nenhum funcionário some de vez, mesmo que a tela envie outra lista.
+function removedPeople(before, next, viewer) {
+  const active = new Set(next.people.map(person => person.id));
+  const now = Date.now();
+  const kept = before.removedPeople.filter(person => !active.has(person.id));
+  const known = new Set(kept.map(person => person.id));
+  const fresh = before.people.filter(person => !active.has(person.id) && !known.has(person.id))
+    .map(person => ({ ...person, removedAt: now, removedBy: viewer.email }));
+  return [...kept, ...fresh];
+}
+
 async function writeState(request, db, viewer, taskId) {
   if (taskId === null && viewer.role !== "office") throw new HttpError(403, "Alteração reservada ao escritório.");
   const incoming = await body(request);
@@ -318,6 +330,7 @@ async function writeState(request, db, viewer, taskId) {
       throw new HttpError(400, "Os códigos e tipos das unidades cadastradas precisam ser preservados.");
     }
     await assertRemovable(db, current.data.people, next.people, HttpError);
+    next.removedPeople = removedPeople(current.data, next, viewer);
     generateCashTasks(next, localDay());
   } else {
     const task = next.tasks.find(row => row.id === taskId);
@@ -340,7 +353,7 @@ async function writeState(request, db, viewer, taskId) {
   if (!await persist(db, current.revision, next)) {
     throw new HttpError(409, "Os dados mudaram. Feche a edição, sincronize e tente novamente.");
   }
-  if (taskId === null) await recordPeopleChanges(db, current.data.people, next.people, viewer.email);
+  if (taskId === null) await recordPeopleChanges(db, [...current.data.people, ...current.data.removedPeople], next.people, viewer.email);
   return json(snapshot(next, current.revision + 1, viewer));
 }
 

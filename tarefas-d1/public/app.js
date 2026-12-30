@@ -1,4 +1,4 @@
-import { STATUSES, CHECKLIST, localDay, normalize, nextId, unitNameKey, importEmployees, looseKey, cleanCpf, cleanCnpj, formatCpf, formatCnpj, amountInWords, DOCUMENT_CATEGORIES } from "./model.mjs";
+import { STATUSES, CHECKLIST, localDay, normalize, nextId, personId, unitNameKey, importEmployees, looseKey, cleanCpf, cleanCnpj, formatCpf, formatCnpj, amountInWords, DOCUMENT_CATEGORIES } from "./model.mjs";
 import { setupSchedules } from "./schedule-ui.mjs";
 
 const $ = id => document.getElementById(id);
@@ -696,11 +696,43 @@ $("departmentCards").onclick = event => {
   else openDeleteDepartment(department);
 };
 
+// Excluídos: só o escritório vê e restaura. O servidor guarda todo funcionário que sai do cadastro.
+function removedOption() {
+  const select = $("filterPeopleStatus");
+  let option = select.querySelector('option[value="excluidos"]');
+  const removed = data.removedPeople ?? [];
+  if (!isAdmin()) {
+    if (option?.selected) select.value = "";
+    option?.remove();
+    return;
+  }
+  if (!option) {
+    option = document.createElement("option");
+    option.value = "excluidos";
+    select.append(option);
+  }
+  option.textContent = `Excluídos (${removed.length})`;
+}
+
+function renderRemovedPeople(unit, job, query) {
+  const rows = (data.removedPeople ?? []).filter(p => (!unit || (unit === "none" ? !p.unitId : p.unitId === unit)) &&
+    (!job || unitNameKey(p.jobTitle ?? "") === job) && `${p.name} ${p.jobTitle ?? ""}`.toLocaleLowerCase("pt-BR").includes(query))
+    .sort((a, b) => b.removedAt - a.removedAt);
+  $("peopleTable").innerHTML = rows.map(p =>
+    `<tr><td><b>${esc(p.name)}</b></td><td>${esc(unitName(p.unitId))}</td><td>${esc(p.jobTitle || "–")}</td><td>${p.preferredShiftId ? `Turno ${p.preferredShiftId}` : "A definir"}</td>
+      <td><span class="tag doc-expired">Excluído</span><small class="signed-meta">${esc(new Date(p.removedAt).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }))}${p.removedBy ? " por " + esc(p.removedBy) : ""}</small></td>
+      <td>${esc(p.email || "–")}</td><td>${esc(deptName(p.departmentId))}</td><td>${esc(p.role)}</td>
+      <td><div class="person-actions"><button class="small-btn" data-restore-person="${p.id}">Restaurar</button></div></td></tr>`
+  ).join("") || '<tr><td colspan="9" class="empty">Nenhum funcionário excluído.</td></tr>';
+}
+
 function renderPeople() {
+  removedOption();
   const unit = $("filterUnit").value;
   const status = $("filterPeopleStatus").value;
   const job = $("filterPeopleJob").value;
   const query = $("searchPeople").value.trim().toLocaleLowerCase("pt-BR");
+  if (status === "excluidos") return renderRemovedPeople(unit, job, query);
   const people = data.people.filter(p => (!unit || (unit === "none" ? !p.unitId : p.unitId === unit)) &&
     (!status || (status === "incompleto" ? !p.preferredShiftId || !p.departmentId : (p.employmentStatus ?? "Ativo") === status)) &&
     (!job || unitNameKey(p.jobTitle ?? "") === job) && `${p.name} ${p.jobTitle ?? ""}`.toLocaleLowerCase("pt-BR").includes(query));
@@ -834,7 +866,8 @@ $("accessForm").addEventListener("submit", async event => {
 $("peopleTable").onclick = event => {
   const button = event.target.closest("button");
   if (!button) return;
-  const { editPerson, deletePerson, hrPerson } = button.dataset;
+  const { editPerson, deletePerson, hrPerson, restorePerson } = button.dataset;
+  if (restorePerson) return restoreRemovedPerson(Number(restorePerson));
   const id = Number(editPerson ?? deletePerson ?? hrPerson);
   const person = data.people.find(p => p.id === id);
   if (!person) return;
@@ -850,10 +883,26 @@ $("peopleTable").onclick = event => {
     notify("Reatribua as tarefas antes de excluir este funcionário.");
     return;
   }
-  if (confirm("Excluir funcionário?")) {
+  if (confirm(`Excluir ${person.name}? O cadastro vai para Situação → Excluídos e pode ser restaurado.`)) {
     commit(next => { next.people = next.people.filter(p => p.id !== id); }, "Funcionário excluído.");
   }
 };
+
+function restoreRemovedPerson(id) {
+  const person = (data.removedPeople ?? []).find(row => row.id === id);
+  if (!person) return;
+  const email = person.email?.trim().toLowerCase();
+  const taken = email && data.people.find(row => row.email?.trim().toLowerCase() === email);
+  if (taken) return notify(`O e-mail ${person.email} já está no cadastro de ${taken.name}. Altere um dos dois antes de restaurar.`);
+  if (!confirm(`Restaurar ${person.name} no cadastro de funcionários?`)) return;
+  commit(next => {
+    const { removedAt, removedBy, ...restored } = next.removedPeople.find(row => row.id === id);
+    if (restored.departmentId != null && !next.departments.some(department => department.id === restored.departmentId)) restored.departmentId = null;
+    if (restored.unitId != null && !next.units.some(unit => unit.id === restored.unitId)) restored.unitId = null;
+    next.people.push(restored);
+    next.removedPeople = next.removedPeople.filter(row => row.id !== id);
+  }, `${person.name} foi restaurado.`);
+}
 
 function renderReports() {
   const tasks = tasksByUnit();
@@ -1255,7 +1304,7 @@ $("personForm").addEventListener("submit", async event => {
     const person = next.people.find(p => p.id === id);
     const fields = { name, email, departmentId, role, unitId, jobTitle, employmentStatus, preferredShiftId };
     if (person) Object.assign(person, fields);
-    else next.people.push({ id: nextId(next.people), ...fields });
+    else next.people.push({ id: personId(next), ...fields });
   }, id ? "Funcionário atualizado." : "Funcionário cadastrado.", "personError")) {
     $("personDialog").close();
   }
