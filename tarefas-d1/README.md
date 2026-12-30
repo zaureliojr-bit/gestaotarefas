@@ -22,6 +22,14 @@ O novo usuário também precisa estar na política do Cloudflare Access com o
 mesmo e-mail. Use contas individuais e revogue as duas concessões quando
 alguém deixar a equipe. O primeiro acesso de Escritório ainda é criado no D1.
 
+## Minhas tarefas e tarefas da equipe
+
+A aba **Tarefas** abre em **Minhas tarefas**: as tarefas cujo responsável é o funcionário
+com o mesmo e-mail do login. O primeiro filtro troca para **Toda a equipe**, **Não
+atribuídas** ou um funcionário específico, com a contagem de tarefas abertas de cada um.
+O filtro só muda o que aparece na tela; quem pode ver e alterar cada tarefa continua igual.
+Se a conta não estiver ligada a um funcionário, a lista explica como ligar.
+
 ## Dados de RH
 
 Abra **Funcionários → RH** com uma conta de Escritório para informar CPF e data

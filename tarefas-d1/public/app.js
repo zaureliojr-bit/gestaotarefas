@@ -52,6 +52,8 @@ function applySnapshot(snapshot) {
   document.querySelectorAll("[data-schedule]").forEach(el => { el.hidden = !canSchedule; });
   if (!canSchedule && $("page-schedules").classList.contains("active")) showPage("overview");
   if (accountChanged) {
+    delete $("filterTaskPerson").dataset.ready;
+    $("filterTaskPerson").value = "";
     applyTheme("light");
     loadTheme();
     resetChat();
@@ -482,22 +484,61 @@ function taskMarkup(task) {
     </div></div>`;
 }
 
+// Tarefas: por padrão, só as da própria pessoa; o filtro mostra a equipe toda, as não atribuídas ou um funcionário.
+const myPerson = () => data.people.find(person => person.email?.trim().toLowerCase() === viewer.email.trim().toLowerCase());
+const teamFilter = () => viewer.role !== "employee";
+
+function fillTaskPersonFilter() {
+  const select = $("filterTaskPerson");
+  select.hidden = !teamFilter();
+  if (!teamFilter()) return void (select.value = "");
+  const open = new Map();
+  for (const task of tasksByUnit()) if (task.status !== "Concluída") open.set(task.personId ?? null, (open.get(task.personId ?? null) ?? 0) + 1);
+  const count = key => open.get(key) ? ` (${open.get(key)})` : "";
+  const me = myPerson();
+  const people = data.people.filter(person => person.id !== me?.id && ((person.employmentStatus ?? "Ativo") === "Ativo" || open.has(person.id)))
+    .sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
+  const total = [...open.values()].reduce((sum, value) => sum + value, 0);
+  const markup = `<option value="me">Minhas tarefas${me ? count(me.id) : ""}</option>
+    <option value="">Toda a equipe${total ? ` (${total})` : ""}</option>
+    <option value="none">Não atribuídas${count(null)}</option>
+    <optgroup label="Funcionário">${people.map(person =>
+      `<option value="${person.id}">${esc(person.name)}${person.unitId ? " · " + esc(unitName(person.unitId)) : ""}${count(person.id)}</option>`).join("")}</optgroup>`;
+  const selected = select.value || (select.dataset.ready ? "" : "me");
+  if (select.dataset.options !== markup) {
+    select.innerHTML = markup;
+    select.dataset.options = markup;
+  }
+  select.dataset.ready = "1";
+  select.value = Array.from(select.options).some(option => option.value === selected) ? selected : "me";
+}
+
+function matchesPerson(task, filter) {
+  if (filter === "") return true;
+  if (filter === "me") return task.personId != null && task.personId === myPerson()?.id;
+  if (filter === "none") return task.personId == null;
+  return task.personId === Number(filter);
+}
+
 function renderTasks() {
+  fillTaskPersonFilter();
+  const person = $("filterTaskPerson").value;
   const query = $("searchTasks").value.trim().toLowerCase();
   const status = $("filterStatus").value;
   const dept = $("filterDepartment").value;
   const due = $("filterDue").value;
   const day = localDay();
   const filtered = tasksByUnit().filter(t =>
-    (t.title + " " + personName(t.personId)).toLowerCase().includes(query) &&
+    matchesPerson(t, person) && (t.title + " " + personName(t.personId)).toLowerCase().includes(query) &&
     (status ? t.status === status : t.status !== "Concluída") && (!dept || String(t.departmentId) === dept) &&
     matchesDue(t, due, day)
   ).sort((a, b) =>
     Number(a.status === "Concluída") - Number(b.status === "Concluída") ||
     (a.due || "9999").localeCompare(b.due || "9999")
   );
-  $("taskList").innerHTML = filtered.length ? filtered.map(taskMarkup).join("") :
-    '<div class="empty">Nenhuma tarefa encontrada.</div>';
+  $("taskList").innerHTML = filtered.length ? filtered.map(taskMarkup).join("") : person === "me" && !myPerson()
+    ? '<div class="empty">Sua conta ainda não está ligada a um funcionário. No cadastro do funcionário, use o mesmo e-mail do seu login. Enquanto isso, escolha "Toda a equipe" no filtro.</div>'
+    : `<div class="empty">${person === "me" ? "Você não tem tarefas com estes filtros." : "Nenhuma tarefa encontrada."}</div>`;
 }
 
 function changeStatus(task, status) {
@@ -554,6 +595,7 @@ function renderOverview() {
 }
 
 function showDue(filter) {
+  $("filterTaskPerson").value = "";
   $("searchTasks").value = "";
   $("filterStatus").value = "";
   $("filterDepartment").value = "";
@@ -1414,7 +1456,7 @@ $("backupFile").addEventListener("change", async () => {
 
 document.querySelectorAll("[data-close]").forEach(b => b.onclick = () => $(b.dataset.close).close());
 $("searchTasks").addEventListener("input", renderTasks);
-["filterStatus", "filterDepartment", "filterDue"].forEach(id => $(id).addEventListener("change", renderTasks));
+["filterTaskPerson", "filterStatus", "filterDepartment", "filterDue"].forEach(id => $(id).addEventListener("change", renderTasks));
 $("filterUnit").addEventListener("change", render);
 $("syncNow").onclick = sync;
 document.addEventListener("visibilitychange", () => { if (!document.hidden) sync(); });
