@@ -39,6 +39,7 @@
         <button class="nav-btn active" data-page="overview"><span>▦</span> Visão geral</button>
         <button class="nav-btn" data-page="tasks"><span>☷</span> Tarefas</button>
         <button class="nav-btn" data-page="units" data-admin><span>⌂</span> Unidades</button>
+        <button class="nav-btn" data-page="documents"><span aria-hidden="true">🗎</span> Documentos das lojas</button>
         <button class="nav-btn" data-page="departments" data-admin><span>▤</span> Departamentos</button>
         <button class="nav-btn" data-page="people" data-people><span>♙</span> Funcionários</button>
         <button class="nav-btn" data-page="payments" data-admin><span aria-hidden="true">＄</span> Pagamentos</button>
@@ -110,6 +111,13 @@
         <section class="page" id="page-units" data-admin>
           <div class="page-heading"><div><h1>Unidades</h1><p>Cadastre as lojas e unidades administrativas da rede.</p></div><button class="btn btn-primary" id="addUnit">＋ Nova unidade</button></div>
           <div class="department-cards" id="unitCards"></div>
+        </section>
+
+        <section class="page" id="page-documents">
+          <div class="page-heading"><div><h1>Documentos das lojas</h1><p>Alvarás, licenças e demais documentos de cada unidade, com aviso de vencimento.</p></div><button class="btn btn-primary" id="addDocument" hidden>＋ Enviar documento</button></div>
+          <p id="documentAlerts" class="document-alerts" hidden></p>
+          <div class="filters document-filters"><input id="searchDocuments" type="search" placeholder="Buscar documento" aria-label="Buscar documento"><select id="filterDocumentUnit" aria-label="Unidade"></select><select id="filterDocumentCategory" aria-label="Tipo de documento"></select><label class="inline-check" id="documentArchivedLabel" hidden><input type="checkbox" id="documentArchived"> Mostrar arquivados e versões anteriores</label></div>
+          <article class="card table-wrap"><table><thead><tr><th>Unidade</th><th>Documento</th><th>Tipo</th><th>Validade</th><th>Enviado por</th><th>Ações</th></tr></thead><tbody id="documentTable"></tbody></table></article>
         </section>
 
         <section class="page" id="page-departments" data-admin>
@@ -361,6 +369,22 @@
         <button type="button" class="btn btn-light" id="printPayment">Imprimir recibos</button>
         <button class="btn btn-primary" type="submit" id="savePayment">Salvar rascunho</button>
       </div>
+    </form>
+  </dialog>
+  <dialog id="documentDialog" class="dialog" aria-labelledby="documentDialogTitle">
+    <form id="documentForm">
+      <div class="dialog-heading"><h2 id="documentDialogTitle">Enviar documento</h2><button type="button" class="close-btn" aria-label="Fechar" data-close="documentDialog">×</button></div>
+      <p id="documentNote" class="hr-note"></p>
+      <label>Unidade<select id="documentUnit" required></select></label>
+      <label>Nome do documento<input id="documentTitle" required maxlength="120" placeholder="Ex.: Alvará de funcionamento 2026"></label>
+      <div class="form-grid">
+        <label>Tipo<select id="documentCategory" required></select></label>
+        <label>Validade (opcional)<input id="documentValidity" type="date"></label>
+      </div>
+      <label class="inline-check"><input type="checkbox" id="documentRestricted"> Restrito à gestão (colaboradores não veem)</label>
+      <label id="documentFileLabel">Arquivo (PDF, JPG ou PNG, até 4 MB)<input id="documentFile" type="file" accept="application/pdf,image/*"></label>
+      <p id="documentError" class="form-error" role="alert" hidden></p>
+      <div class="dialog-actions"><button type="button" class="btn btn-light" data-close="documentDialog">Cancelar</button><button class="btn btn-primary" type="submit" id="saveDocument">Enviar</button></div>
     </form>
   </dialog>
   <input type="file" id="signedFile" accept="image/*,application/pdf" hidden>

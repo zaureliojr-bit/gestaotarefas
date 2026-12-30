@@ -2,6 +2,7 @@ import { selectDatabase } from "./database.mjs";
 import { handleAuth, sessionViewer } from "./auth.mjs";
 import { peopleRoute, hrRoute, hrImport, recordPeopleChanges, assertRemovable } from "./rh.mjs";
 import { paymentsRoute, signedFile } from "./pagamentos.mjs";
+import { documentsRoute } from "./documentos.mjs";
 import { normalize, generateCashTasks, localDay, STATUSES, CHECKLIST } from "./public/model.mjs";
 import { validatePlan, analyzePlan, isPharmacist } from "./public/schedule.mjs";
 
@@ -558,6 +559,10 @@ export default {
       if (hrPath && ["GET", "PUT", "POST"].includes(request.method)) {
         return await hrRoute(request, env.DB, viewer, Number(hrPath[1]), hrPath[2] ?? null, deps);
       }
+      const documentPath = /^\/api\/documentos(?:\/(\d+)(?:\/(arquivo|arquivar))?)?$/.exec(path);
+      if (documentPath && ["GET", "POST", "PATCH"].includes(request.method)) {
+        return await documentsRoute(request, env.DB, viewer, documentPath[1] ? Number(documentPath[1]) : null, documentPath[2] ?? null, deps);
+      }
       const signedPath = /^\/api\/pagamentos\/assinados\/(\d+)$/.exec(path);
       if (signedPath && request.method === "GET") return await signedFile(env.DB, viewer, Number(signedPath[1]), HttpError);
       const paymentPath = /^\/api\/pagamentos(?:\/(\d+)(?:\/(pagar)|\/recibos\/(\d+)\/assinado)?)?$/.exec(path);
@@ -577,6 +582,9 @@ export default {
       if (error instanceof HttpError) return json({ error: error.message }, error.status);
       if (/no such table: tarefas_rh_/.test(String(error?.message))) {
         return json({ error: "As tabelas de RH ainda não existem no banco. Aplique a migração 0007_rh_funcionarios.sql (veja o README)." }, 503);
+      }
+      if (/no such table: tarefas_documentos/.test(String(error?.message))) {
+        return json({ error: "A tabela de documentos ainda não existe no banco. Aplique a migração 0010_documentos_unidades.sql (veja o README)." }, 503);
       }
       if (/no such table: tarefas_pagamentos_assinados/.test(String(error?.message))) {
         return json({ error: "A tabela de recibos assinados ainda não existe no banco. Aplique a migração 0009_pagamentos_assinados.sql (veja o README)." }, 503);

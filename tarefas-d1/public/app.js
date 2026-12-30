@@ -1,4 +1,4 @@
-import { STATUSES, CHECKLIST, localDay, normalize, nextId, unitNameKey, importEmployees, looseKey, cleanCpf, cleanCnpj, formatCpf, formatCnpj, amountInWords } from "./model.mjs";
+import { STATUSES, CHECKLIST, localDay, normalize, nextId, unitNameKey, importEmployees, looseKey, cleanCpf, cleanCnpj, formatCpf, formatCnpj, amountInWords, DOCUMENT_CATEGORIES } from "./model.mjs";
 import { setupSchedules } from "./schedule-ui.mjs";
 
 const $ = id => document.getElementById(id);
@@ -169,13 +169,14 @@ const nextAction = {
 function showPage(name) {
   document.querySelectorAll(".page").forEach(page => page.classList.toggle("active", page.id === "page-" + name));
   document.querySelectorAll(".nav-btn").forEach(button => button.classList.toggle("active", button.dataset.page === name));
-  const titles = { overview: "Visão geral", tasks: "Tarefas", units: "Unidades", departments: "Departamentos", people: "Funcionários", schedules: "Escalas e folgas", access: "Usuários e acessos", payments: "Pagamentos", reports: "Relatórios", notes: "Bloco de notas", chat: "Chat geral" };
+  const titles = { overview: "Visão geral", tasks: "Tarefas", units: "Unidades", departments: "Departamentos", people: "Funcionários", schedules: "Escalas e folgas", access: "Usuários e acessos", payments: "Pagamentos", documents: "Documentos das lojas", reports: "Relatórios", notes: "Bloco de notas", chat: "Chat geral" };
   $("pageTitle").textContent = titles[name];
   $("breadcrumb").textContent = titles[name];
   $("sidebar").classList.remove("open");
-  $("unitToolbar").hidden = name === "notes" || name === "chat" || name === "schedules" || name === "payments";
+  $("unitToolbar").hidden = name === "notes" || name === "chat" || name === "schedules" || name === "payments" || name === "documents";
   if (name === "access") loadAccessUsers();
   if (name === "payments") loadPayments();
+  if (name === "documents") loadDocuments();
   if (name === "notes") loadNotes();
   if (name === "chat") refreshChat();
   if (name === "schedules") scheduleUI.open();
@@ -568,7 +569,7 @@ function renderUnits() {
       ${unit.legalName ? `<div class="dept-stats">Razão social: ${esc(unit.legalName)}</div>` : ""}
       ${unit.city ? `<div class="dept-stats">Cidade do recibo: ${esc(unit.city)}</div>` : ""}
       <div class="dept-stats">Código de acesso da unidade: <code>${esc(unit.id)}</code></div>
-      <div class="department-actions"><button class="small-btn" data-edit-unit="${esc(unit.id)}">Editar</button></div>
+      <div class="department-actions"><button class="small-btn" data-edit-unit="${esc(unit.id)}">Editar</button><button class="small-btn" data-unit-documents="${esc(unit.id)}">Documentos</button></div>
     </article>`
   ).join("") || '<div class="empty">Nenhuma unidade cadastrada.</div>';
 }
@@ -590,6 +591,8 @@ function openUnit(unit) {
 
 $("addUnit").onclick = () => openUnit();
 $("unitCards").onclick = event => {
+  const documentsUnit = event.target.closest("[data-unit-documents]")?.dataset.unitDocuments;
+  if (documentsUnit) return openUnitDocuments(documentsUnit);
   const id = event.target.closest("[data-edit-unit]")?.dataset.editUnit;
   const unit = data.units.find(row => row.id === id);
   if (unit) openUnit(unit);
@@ -1795,5 +1798,210 @@ $("signedFile").addEventListener("change", async () => {
     showMessage("paymentError", error.message);
   } finally {
     signedSeq = null;
+  }
+});
+
+// Documentos das lojas: todos os perfis consultam as unidades do seu acesso; escritório e gestor da loja enviam.
+const DOCUMENT_LIMIT = 4 * 1024 * 1024;
+let documents = [];
+let editingDocument = null;
+let replacingDocument = null;
+const canSendDocuments = () => viewer?.role === "office" || viewer?.role === "manager";
+const canEditDocument = doc => viewer?.role === "office" || (viewer?.role === "manager" && doc.unitId === viewer.unitId);
+const daysUntil = day => Math.round((Date.parse(day + "T00:00:00") - Date.parse(localDay() + "T00:00:00")) / 86400000);
+
+const fileSize = bytes => bytes < 1024 * 1024 ? Math.max(1, Math.round(bytes / 1024)) + " KB" :
+  (bytes / 1024 / 1024).toFixed(1).replace(".", ",") + " MB";
+
+function validityTag(doc) {
+  if (!doc.validade) return '<span class="tag tag-priority">Sem validade</span>';
+  const days = daysUntil(doc.validade);
+  const label = esc(dayLabel(doc.validade));
+  if (days < 0) return `<span class="tag doc-expired">Vencido em ${label}</span>`;
+  if (days <= 30) return `<span class="tag tag-pendente">Vence em ${days} dia${days === 1 ? "" : "s"} (${label})</span>`;
+  return `<span class="tag tag-concluida">Até ${label}</span>`;
+}
+
+function fillDocumentFilters() {
+  const unit = $("filterDocumentUnit").value;
+  const category = $("filterDocumentCategory").value;
+  $("filterDocumentUnit").innerHTML = '<option value="">Todas as unidades</option>' +
+    data.units.map(row => `<option value="${esc(row.id)}">${esc(row.name)}</option>`).join("");
+  $("filterDocumentCategory").innerHTML = '<option value="">Todos os tipos</option>' +
+    DOCUMENT_CATEGORIES.map(name => `<option>${esc(name)}</option>`).join("");
+  $("filterDocumentUnit").value = data.units.some(row => row.id === unit) ? unit : "";
+  $("filterDocumentCategory").value = category;
+}
+
+async function loadDocuments() {
+  fillDocumentFilters();
+  $("addDocument").hidden = !canSendDocuments();
+  $("documentArchivedLabel").hidden = !isAdmin();
+  try {
+    const archived = isAdmin() && $("documentArchived").checked;
+    documents = (await api("documentos" + (archived ? "?arquivados=1" : ""))).documentos;
+    renderDocuments();
+  } catch (error) {
+    documents = [];
+    $("documentTable").innerHTML = `<tr><td colspan="6" class="empty">${esc(error.message)}</td></tr>`;
+    $("documentAlerts").hidden = true;
+  }
+}
+
+function renderDocuments() {
+  const unit = $("filterDocumentUnit").value;
+  const category = $("filterDocumentCategory").value;
+  const search = looseKey($("searchDocuments").value);
+  const archived = isAdmin() && $("documentArchived").checked;
+  const rows = documents.filter(doc => (!unit || doc.unitId === unit) && (!category || doc.categoria === category) &&
+      (!search || looseKey(doc.titulo + " " + doc.nomeArquivo).includes(search)))
+    .sort((a, b) => unitName(a.unitId).localeCompare(unitName(b.unitId), "pt-BR") || a.categoria.localeCompare(b.categoria, "pt-BR") || a.titulo.localeCompare(b.titulo, "pt-BR"));
+  $("documentTable").innerHTML = rows.map(doc => {
+    const actions = [
+      `<a class="small-btn" href="./api/documentos/${doc.id}/arquivo" target="_blank" rel="noopener">Abrir</a>`,
+      `<a class="small-btn" href="./api/documentos/${doc.id}/arquivo?baixar=1">Baixar</a>`,
+      ...(!archived && canEditDocument(doc) ? [
+        `<button class="small-btn" data-document-version="${doc.id}">Nova versão</button>`,
+        `<button class="small-btn" data-document-edit="${doc.id}">Editar</button>`] : []),
+      ...(!archived && isAdmin() ? [`<button class="small-btn" data-document-archive="${doc.id}">Arquivar</button>`] : [])
+    ].join(" ");
+    return `<tr><td>${esc(unitName(doc.unitId))}</td>
+      <td><b>${esc(doc.titulo)}</b>${doc.restrito ? ' <span class="tag tag-priority">Restrito à gestão</span>' : ""}<small class="signed-meta">${esc(doc.nomeArquivo)} · ${esc(fileSize(doc.tamanho))}</small></td>
+      <td>${esc(doc.categoria)}</td>
+      <td>${archived ? `<small>Arquivado em ${esc(new Date(doc.arquivadoEm).toLocaleDateString("pt-BR"))} por ${esc(doc.arquivadoPor)}</small>` : validityTag(doc)}</td>
+      <td>${esc(doc.enviadoPor)}<small class="signed-meta">${esc(new Date(doc.enviadoEm).toLocaleDateString("pt-BR"))}</small></td>
+      <td class="document-actions">${actions}</td></tr>`;
+  }).join("") || `<tr><td colspan="6" class="empty">${archived ? "Nenhum documento arquivado." : "Nenhum documento enviado."}</td></tr>`;
+  const current = archived ? [] : documents.filter(doc => doc.validade);
+  const expired = current.filter(doc => daysUntil(doc.validade) < 0).length;
+  const soon = current.filter(doc => daysUntil(doc.validade) >= 0 && daysUntil(doc.validade) <= 30).length;
+  $("documentAlerts").textContent = [expired && `${expired} documento${expired === 1 ? " vencido" : "s vencidos"}`,
+    soon && `${soon} vence${soon === 1 ? "" : "m"} nos próximos 30 dias`].filter(Boolean).join(" · ");
+  $("documentAlerts").hidden = !expired && !soon;
+}
+
+for (const id of ["filterDocumentUnit", "filterDocumentCategory"]) $(id).onchange = renderDocuments;
+$("searchDocuments").oninput = renderDocuments;
+$("documentArchived").onchange = loadDocuments;
+
+function openUnitDocuments(unitId) {
+  showPage("documents");
+  $("filterDocumentUnit").value = unitId;
+  renderDocuments();
+}
+
+function openDocument(doc, mode) {
+  editingDocument = mode === "edit" ? doc : null;
+  replacingDocument = mode === "version" ? doc : null;
+  const units = viewer.role === "office" ? data.units : data.units.filter(unit => unit.id === viewer.unitId);
+  $("documentUnit").innerHTML = units.map(unit => `<option value="${esc(unit.id)}">${esc(unit.name)}</option>`).join("");
+  $("documentUnit").value = doc?.unitId ?? ($("filterDocumentUnit").value || units[0]?.id || "");
+  $("documentUnit").disabled = Boolean(doc) || units.length < 2;
+  $("documentCategory").innerHTML = DOCUMENT_CATEGORIES.map(name => `<option>${esc(name)}</option>`).join("");
+  $("documentTitle").value = doc?.titulo ?? "";
+  $("documentCategory").value = doc?.categoria ?? DOCUMENT_CATEGORIES[0];
+  $("documentValidity").value = mode === "version" ? "" : doc?.validade ?? "";
+  $("documentRestricted").checked = doc?.restrito ?? false;
+  $("documentFile").value = "";
+  $("documentFileLabel").hidden = mode === "edit";
+  $("documentDialogTitle").textContent = mode === "edit" ? "Editar documento" : mode === "version" ? "Enviar nova versão" : "Enviar documento";
+  $("documentNote").textContent = mode === "version" ? "A versão atual será arquivada e continuará disponível para o Escritório. Atualize a validade." :
+    mode === "edit" ? "Para trocar o arquivo, use Nova versão." : "";
+  $("documentNote").hidden = !$("documentNote").textContent;
+  $("saveDocument").textContent = mode === "edit" ? "Salvar" : "Enviar";
+  showMessage("documentError", "");
+  $("documentDialog").showModal();
+}
+
+$("addDocument").onclick = () => openDocument(null, "new");
+$("documentTable").onclick = async event => {
+  const button = event.target.closest("[data-document-edit],[data-document-version],[data-document-archive]");
+  if (!button) return;
+  const id = Number(button.dataset.documentEdit ?? button.dataset.documentVersion ?? button.dataset.documentArchive);
+  const doc = documents.find(row => row.id === id);
+  if (!doc) return;
+  if (button.dataset.documentEdit) return openDocument(doc, "edit");
+  if (button.dataset.documentVersion) return openDocument(doc, "version");
+  if (!confirm(`Arquivar "${doc.titulo}"? Ele sai da lista, mas continua guardado e pode ser consultado em "Mostrar arquivados".`)) return;
+  try {
+    await api(`documentos/${id}/arquivar`, jsonRequest("POST", {}));
+    notify("Documento arquivado.");
+    loadDocuments();
+  } catch (error) {
+    notify(error.message);
+  }
+};
+
+// Imagens maiores que 4 MB são reduzidas antes do envio; PDF vai como está.
+async function documentPayload(file) {
+  const pdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name);
+  if (pdf || file.size <= DOCUMENT_LIMIT) {
+    if (file.size > DOCUMENT_LIMIT) throw new Error("O PDF tem mais de 4 MB. Escaneie em resolução menor ou divida o arquivo.");
+    if (!pdf && !/^image\/(jpeg|png)$/.test(file.type)) return documentImage(file, 3000);
+    const ext = pdf ? ".pdf" : file.type === "image/png" ? ".png" : ".jpg";
+    return { arquivo: await toBase64(file), nomeArquivo: documentName(file.name, ext) };
+  }
+  return documentImage(file, 2400);
+}
+
+// Nome do arquivo sem barras nem caracteres de controle, sempre com a extensão do tipo enviado.
+function documentName(name, ext) {
+  const base = name.replace(/\.[^.]*$/, "").replace(/[/\\\p{C}]/gu, "").trim().slice(0, 140) || "documento";
+  return base + ext;
+}
+
+async function documentImage(file, size) {
+  let bitmap;
+  try {
+    bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+  } catch {
+    throw new Error("Não foi possível abrir a imagem. Envie um PDF ou uma foto em JPG ou PNG.");
+  }
+  const scale = Math.min(1, size / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(bitmap.width * scale);
+  canvas.height = Math.round(bitmap.height * scale);
+  const context = canvas.getContext("2d");
+  context.fillStyle = "#fff";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close?.();
+  for (const quality of [0.85, 0.7, 0.55]) {
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", quality));
+    if (blob && blob.size <= DOCUMENT_LIMIT) {
+      return { arquivo: await toBase64(blob), nomeArquivo: documentName(file.name, ".jpg") };
+    }
+  }
+  throw new Error("A imagem ficou maior que 4 MB mesmo depois de reduzida.");
+}
+
+$("documentForm").addEventListener("submit", async event => {
+  event.preventDefault();
+  const meta = {
+    titulo: $("documentTitle").value.trim(), categoria: $("documentCategory").value,
+    validade: $("documentValidity").value || null, restrito: $("documentRestricted").checked
+  };
+  const button = $("saveDocument");
+  button.disabled = true;
+  showMessage("documentError", "");
+  try {
+    if (editingDocument) {
+      await api("documentos/" + editingDocument.id, jsonRequest("PATCH", meta));
+    } else {
+      const file = $("documentFile").files[0];
+      if (!file) throw new Error("Escolha o arquivo do documento.");
+      button.textContent = "Enviando...";
+      const payload = await documentPayload(file);
+      await api("documentos", jsonRequest("POST", { ...meta, ...payload, unitId: $("documentUnit").value,
+        ...(replacingDocument ? { substitui: replacingDocument.id } : {}) }));
+    }
+    $("documentDialog").close();
+    notify(editingDocument ? "Documento atualizado." : "Documento enviado.");
+    loadDocuments();
+  } catch (error) {
+    showMessage("documentError", error.message);
+  } finally {
+    button.disabled = false;
+    button.textContent = editingDocument ? "Salvar" : "Enviar";
   }
 });

@@ -77,6 +77,8 @@ export const unitNameKey = name => name.trim().toLocaleLowerCase("pt-BR");
 // Comparação de nomes e cargos na importação: ignora maiúsculas, acentos e espaços repetidos.
 export const looseKey = value => unitNameKey(value).normalize("NFD").replace(/\p{M}/gu, "").replace(/\s+/g, " ");
 export const STATUSES = ["Pendente", "Em andamento", "Concluída"];
+export const DOCUMENT_CATEGORIES = ["Alvará de funcionamento", "Licença sanitária", "AVCB / Bombeiros",
+  "CRF / Responsável técnico", "Cartão CNPJ", "Inscrição estadual / municipal", "Contrato social", "Contrato de locação", "Outros"];
 const PRIORITIES = ["Baixa", "Média", "Alta", "Urgente"];
 export const CHECKLIST = [
   "Conferir o dinheiro em caixa com o total do sistema",
