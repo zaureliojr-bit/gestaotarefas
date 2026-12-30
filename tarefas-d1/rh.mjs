@@ -1,4 +1,4 @@
-import { normalize, nextId, localDay, isDay, cleanCpf } from "./public/model.mjs";
+import { normalize, personId, localDay, isDay, cleanCpf } from "./public/model.mjs";
 import { personPayments, personIdsWithPayments } from "./pagamentos.mjs";
 
 // Históricos de RH. Unidade e cargo também ficam no cadastro da rede (valor vigente),
@@ -125,7 +125,7 @@ export async function peopleRoute(request, db, viewer, id, deps) {
       throw new HttpError(403, "Cadastre apenas funcionários da sua unidade.");
     }
     person = {
-      id: nextId(next.people), name: "", email: "", departmentId: null, role: "Funcionário",
+      id: personId(next), name: "", email: "", departmentId: null, role: "Funcionário",
       unitId: office ? null : viewer.unitId, jobTitle: "", employmentStatus: "Ativo", preferredShiftId: null
     };
     next.people.push(person);

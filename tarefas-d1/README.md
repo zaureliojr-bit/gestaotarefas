@@ -30,6 +30,16 @@ atribuídas** ou um funcionário específico, com a contagem de tarefas abertas 
 O filtro só muda o que aparece na tela; quem pode ver e alterar cada tarefa continua igual.
 Se a conta não estiver ligada a um funcionário, a lista explica como ligar.
 
+## Funcionários excluídos
+
+Excluir um funcionário não apaga o cadastro: ele vai para **Funcionários → Situação →
+Excluídos**, visível só para o Escritório, com a data e quem excluiu. O botão **Restaurar**
+devolve o cadastro com o mesmo código e os mesmos dados. A lista é mantida pelo servidor
+(`removedPeople` em `tarefas_rede`), então nenhuma tela consegue apagar alguém de vez, e
+um funcionário novo nunca recebe o código de um excluído. Continua valendo: quem tem
+tarefas precisa tê-las reatribuídas antes, e quem tem histórico de RH ou pagamentos não
+é excluído (use a situação Desligado).
+
 ## Dados de RH
 
 Abra **Funcionários → RH** com uma conta de Escritório para informar CPF e data
@@ -146,7 +156,7 @@ Aplique antes a migração `0011_notificacoes_push.sql` (no Turso, uma instruç�
 
 ## Validação local
 
-Use Node.js 24 e execute `node teste.mjs`, `node teste-rh.mjs`, `node teste-pagamentos.mjs`, `node teste-documentos.mjs` e `node teste-push.mjs` nesta pasta. O teste usa SQLite em
+Use Node.js 24 e execute `node teste.mjs`, `node teste-rh.mjs`, `node teste-pagamentos.mjs`, `node teste-documentos.mjs`, `node teste-push.mjs` e `node teste-excluidos.mjs` nesta pasta. O teste usa SQLite em
 memória, chaves de teste e requisições HTTP ao Worker. Nenhum dado real é usado.
 
 ## Publicar para o piloto

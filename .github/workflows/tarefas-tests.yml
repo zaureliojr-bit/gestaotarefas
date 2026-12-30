@@ -21,3 +21,4 @@ jobs:
       - run: node tarefas-d1/teste-pagamentos.mjs
       - run: node tarefas-d1/teste-documentos.mjs
       - run: node tarefas-d1/teste-push.mjs
+      - run: node tarefas-d1/teste-excluidos.mjs

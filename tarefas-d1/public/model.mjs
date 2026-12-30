@@ -139,6 +139,11 @@ export function normalize(raw) {
     (p.jobTitle === undefined || typeof p.jobTitle === "string" && p.jobTitle.length <= 100) &&
     (p.employmentStatus === undefined || ["Ativo", "Férias", "Afastado", "Desligado"].includes(p.employmentStatus)));
   const people = new Set(raw.people.map(p => p.id));
+  // Funcionários excluídos ficam guardados para poderem ser restaurados; os códigos nunca se repetem.
+  const removedPeople = raw.removedPeople ?? [];
+  if (!Array.isArray(removedPeople) || removedPeople.some(p => !p || !Number.isSafeInteger(p.id) || p.id < 1 ||
+      typeof p.name !== "string" || people.has(p.id) || !Number.isFinite(p.removedAt)) ||
+      new Set(removedPeople.map(p => p.id)).size !== removedPeople.length) throw new Error("Excluídos inválidos");
   checkRows(raw.tasks, t => typeof t.title === "string" && typeof t.description === "string" &&
     departments.has(t.departmentId) && (t.personId == null || people.has(t.personId)) &&
     (t.unitId == null || unitById.has(t.unitId)) && STATUSES.includes(t.status) &&
@@ -173,6 +178,7 @@ export function normalize(raw) {
     })),
     departments: raw.departments,
     people: raw.people,
+    removedPeople,
     tasks: raw.tasks.map(t => ({ ...t, unitId: t.unitId ?? null })),
     cashRoutines: routines,
     cashDepartmentId,
@@ -204,6 +210,9 @@ export function generateCashTasks(next, day) {
     routine.nextDay = dateOffset(1, day);
   }
 }
+
+// Código para um funcionário novo: considera também os excluídos, que podem voltar.
+export const personId = data => nextId([...data.people, ...(data.removedPeople ?? [])]);
 
 export function nextId(rows) {
   return rows.reduce((max, row) => Math.max(max, row.id), 0) + 1;
@@ -240,7 +249,7 @@ export function importEmployees(data, rows, mapping) {
       updated++;
       continue;
     }
-    data.people.push({ id: nextId(data.people), name, email, unitId, jobTitle, departmentId: null, role: "Funcionário", employmentStatus: "Ativo" });
+    data.people.push({ id: personId(data), name, email, unitId, jobTitle, departmentId: null, role: "Funcionário", employmentStatus: "Ativo" });
     imported++;
   }
   return { imported, updated, skipped, conflicts };
