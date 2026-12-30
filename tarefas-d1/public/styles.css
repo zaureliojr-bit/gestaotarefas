@@ -194,3 +194,6 @@
 .task-filters #filterTaskPerson{font-weight:700;color:var(--blue)}
 @media(max-width:1100px){.task-filters{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:700px){.task-filters{grid-template-columns:1fr}}
+/* Menu lateral fixo: só a área de dados rola. O bloco da conta fica logo abaixo do menu. */
+@media(min-width:701px){.sidebar{position:sticky;top:0;height:100vh;overflow-y:auto;align-self:flex-start}}
+.sidebar-bottom{margin-top:18px}
