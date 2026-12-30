@@ -1,7 +1,7 @@
 import { selectDatabase } from "./database.mjs";
 import { handleAuth, sessionViewer } from "./auth.mjs";
 import { peopleRoute, hrRoute, hrImport, recordPeopleChanges, assertRemovable } from "./rh.mjs";
-import { paymentsRoute } from "./pagamentos.mjs";
+import { paymentsRoute, signedFile } from "./pagamentos.mjs";
 import { normalize, generateCashTasks, localDay, STATUSES, CHECKLIST } from "./public/model.mjs";
 import { validatePlan, analyzePlan, isPharmacist } from "./public/schedule.mjs";
 
@@ -558,9 +558,12 @@ export default {
       if (hrPath && ["GET", "PUT", "POST"].includes(request.method)) {
         return await hrRoute(request, env.DB, viewer, Number(hrPath[1]), hrPath[2] ?? null, deps);
       }
-      const paymentPath = /^\/api\/pagamentos(?:\/(\d+)(?:\/(pagar))?)?$/.exec(path);
+      const signedPath = /^\/api\/pagamentos\/assinados\/(\d+)$/.exec(path);
+      if (signedPath && request.method === "GET") return await signedFile(env.DB, viewer, Number(signedPath[1]), HttpError);
+      const paymentPath = /^\/api\/pagamentos(?:\/(\d+)(?:\/(pagar)|\/recibos\/(\d+)\/assinado)?)?$/.exec(path);
       if (paymentPath && ["GET", "POST", "PUT", "DELETE"].includes(request.method)) {
-        return await paymentsRoute(request, env.DB, viewer, paymentPath[1] ? Number(paymentPath[1]) : null, paymentPath[2] ?? null, deps);
+        const action = paymentPath[3] ? { assinado: Number(paymentPath[3]) } : paymentPath[2] ?? null;
+        return await paymentsRoute(request, env.DB, viewer, paymentPath[1] ? Number(paymentPath[1]) : null, action, deps);
       }
       if (path === "/api/state" && request.method === "GET") {
         const current = await readState(env.DB, viewer);
@@ -574,6 +577,9 @@ export default {
       if (error instanceof HttpError) return json({ error: error.message }, error.status);
       if (/no such table: tarefas_rh_/.test(String(error?.message))) {
         return json({ error: "As tabelas de RH ainda não existem no banco. Aplique a migração 0007_rh_funcionarios.sql (veja o README)." }, 503);
+      }
+      if (/no such table: tarefas_pagamentos_assinados/.test(String(error?.message))) {
+        return json({ error: "A tabela de recibos assinados ainda não existe no banco. Aplique a migração 0009_pagamentos_assinados.sql (veja o README)." }, 503);
       }
       if (/no such table: tarefas_pagamentos/.test(String(error?.message))) {
         return json({ error: "A tabela de pagamentos ainda não existe no banco. Aplique a migração 0008_pagamentos.sql (veja o README)." }, 503);

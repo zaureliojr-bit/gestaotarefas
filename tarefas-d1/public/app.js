@@ -1265,9 +1265,10 @@ function renderHr(profile) {
     return `<h3>Histórico de ${label.toLowerCase()}</h3><div class="table-wrap"><table><thead><tr><th>Início</th><th>${label}</th><th>Origem</th><th>Motivo</th><th>Registrado por</th><th>Em</th></tr></thead><tbody>${
       rows.map(row => `<tr><td>${esc(dayLabel(row.data_inicio))}</td><td><b>${esc(hrValue(kind, row.valor))}</b></td><td>${esc(hrOrigins[row.origem])}</td><td>${esc(row.motivo)}</td><td>${esc(row.registrado_por)}</td><td>${esc(new Date(row.registrado_em).toLocaleString("pt-BR"))}</td></tr>`).join("") ||
       '<tr><td colspan="6" class="empty">Nenhum lançamento.</td></tr>'}</tbody></table></div>`;
-  }).join("") + `<h3>Histórico de pagamentos</h3><div class="table-wrap"><table><thead><tr><th>Data</th><th>Valor</th><th>Referente a</th><th>Unidade</th><th>Recibo</th><th>Situação</th></tr></thead><tbody>${
-    (profile.pagamentos ?? []).map(row => `<tr><td>${esc(dayLabel(row.data_recibo))}</td><td><b>${esc(money(row.valor))}</b></td><td>${esc(row.referente)}</td><td>${esc(row.unidade)}</td><td>Nº ${esc(row.lote)}/${esc(row.seq)}</td><td>${row.situacao === "pago" ? '<span class="tag tag-concluida">Pago</span>' : '<span class="tag tag-pendente">Rascunho</span>'}</td></tr>`).join("") ||
-    '<tr><td colspan="6" class="empty">Nenhum pagamento.</td></tr>'}</tbody></table></div>`;
+  }).join("") + `<h3>Histórico de pagamentos</h3><div class="table-wrap"><table><thead><tr><th>Data</th><th>Valor</th><th>Referente a</th><th>Unidade</th><th>Recibo</th><th>Situação</th><th>Recibo assinado</th></tr></thead><tbody>${
+    (profile.pagamentos ?? []).map(row => `<tr><td>${esc(dayLabel(row.data_recibo))}</td><td><b>${esc(money(row.valor))}</b></td><td>${esc(row.referente)}</td><td>${esc(row.unidade)}</td><td>Nº ${esc(row.lote)}/${esc(row.seq)}</td><td>${row.situacao === "pago" ? '<span class="tag tag-concluida">Pago</span>' : '<span class="tag tag-pendente">Rascunho</span>'}</td>
+      <td>${row.assinado ? `<a class="small-btn" href="./api/pagamentos/assinados/${Number(row.assinado)}" target="_blank" rel="noopener">Ver</a>` : row.situacao === "pago" ? '<span class="payment-warn">Pendente</span>' : "–"}</td></tr>`).join("") ||
+    '<tr><td colspan="7" class="empty">Nenhum pagamento.</td></tr>'}</tbody></table></div>`;
 }
 
 function updateHrKind() {
@@ -1501,7 +1502,8 @@ async function loadPayments() {
     const { lotes, resumo } = await api("pagamentos");
     lastReference = lotes[0]?.referente ?? "";
     $("paymentList").innerHTML = lotes.map(batch => `<tr><td>${esc(dayLabel(batch.dataRecibo))}</td><td>${esc(batch.referente)}</td>
-      <td>${batch.quantidade}</td><td><b>${esc(money(batch.total))}</b></td><td>${paymentTag(batch.situacao)}</td>
+      <td>${batch.quantidade}${batch.situacao === "pago" ? ` <small class="${batch.assinados === batch.quantidade ? "payment-ok" : "payment-warn"}">(${batch.assinados} assinado${batch.assinados === 1 ? "" : "s"})</small>` : ""}</td>
+      <td><b>${esc(money(batch.total))}</b></td><td>${paymentTag(batch.situacao)}</td>
       <td><button class="small-btn" data-open-payment="${batch.id}">${batch.situacao === "pago" ? "Ver e reimprimir" : "Abrir"}</button></td></tr>`).join("") ||
       '<tr><td colspan="6" class="empty">Nenhum lote de recibos.</td></tr>';
     $("paymentSummary").innerHTML = resumo.map(row => `<tr><td>${esc(monthLabel(row.mes))}</td><td>${esc(row.unidade)}</td>
@@ -1555,7 +1557,7 @@ function renderPaymentDialog() {
   const batch = paymentBatch;
   $("paymentDialogTitle").textContent = batch ? `Lote de recibos nº ${batch.id}` : "Novo lote de recibos";
   $("paymentStatus").textContent = !batch ? "Digite o valor de cada funcionário que vai receber. Quem ficar sem valor não gera recibo." :
-    locked ? `Pago em ${new Date(batch.pagoEm).toLocaleString("pt-BR")} por ${batch.pagoPor}. O lote não pode mais ser alterado, só reimpresso.` :
+    locked ? `Pago em ${new Date(batch.pagoEm).toLocaleString("pt-BR")} por ${batch.pagoPor}. ${signedCount(batch)} de ${batch.itens.length} recibos assinados anexados. O lote não pode mais ser alterado, só reimpresso.` :
     `Rascunho salvo por ${batch.atualizadoPor} em ${new Date(batch.atualizadoEm).toLocaleString("pt-BR")}. Depois de marcar como pago, o lote fica fechado.`;
   for (const id of ["paymentDate", "paymentReference", "paymentInactive"]) $(id).disabled = locked;
   $("savePayment").hidden = locked;
@@ -1566,7 +1568,7 @@ function renderPaymentDialog() {
   if (locked) {
     rows = batch.itens.filter(item => !unitFilter || item.unitId === unitFilter).map(item => `<tr><td>${esc(item.nome)}</td><td>${esc(item.unidade)}</td>
       <td><b>${esc(centsText(item.valor))}</b></td><td>${item.referente === batch.referente ? "" : esc(item.referente)}</td>
-      <td>${item.cpf ? '<span class="payment-ok">Pago</span>' : '<span class="payment-warn">Pago · sem CPF</span>'}</td></tr>`);
+      <td>${signedCell(batch, item)}</td></tr>`);
   } else {
     const showAll = $("paymentInactive").checked;
     rows = data.people.filter(person => (!unitFilter || person.unitId === unitFilter) &&
@@ -1717,3 +1719,81 @@ function printReceipts(batch, unitId) {
   }, { once: true });
   window.print();
 }
+
+// Recibos assinados devolvidos: foto ou PDF anexado a cada recibo de um lote pago.
+const SIGNED_LIMIT = 1024 * 1024;
+let signedSeq = null;
+const latestSigned = (batch, seq) => (batch.assinados ?? []).filter(row => row.seq === seq && !row.substituido).at(-1);
+const signedCount = batch => new Set((batch.assinados ?? []).map(row => row.seq)).size;
+
+function signedCell(batch, item) {
+  const signed = latestSigned(batch, item.seq);
+  const previous = (batch.assinados ?? []).filter(row => row.seq === item.seq && row.substituido).length;
+  const cpf = item.cpf ? "" : ' <small class="payment-warn">sem CPF</small>';
+  if (!signed) return `<span class="payment-warn">Assinado pendente</span>${cpf} <button type="button" class="small-btn" data-attach-signed="${item.seq}">Anexar assinado</button>`;
+  return `<span class="payment-ok">Assinado</span>${cpf} <a class="small-btn" href="./api/pagamentos/assinados/${signed.id}" target="_blank" rel="noopener">Ver</a>
+    <button type="button" class="small-btn" data-attach-signed="${item.seq}">Trocar</button>` +
+    `<small class="signed-meta">${esc(new Date(signed.enviadoEm).toLocaleDateString("pt-BR"))} · ${esc(signed.enviadoPor)}${previous ? ` · ${previous} substituído${previous === 1 ? "" : "s"}` : ""}</small>`;
+}
+
+async function toBase64(blob) {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
+}
+
+// Fotos são reduzidas e convertidas para JPEG antes do envio, para ocupar pouco espaço no banco.
+async function signedPayload(file) {
+  if (file.type === "application/pdf" || /\.pdf$/i.test(file.name)) {
+    if (file.size > SIGNED_LIMIT) throw new Error("O PDF tem mais de 1 MB. Escaneie em resolução menor ou envie uma foto.");
+    return toBase64(file);
+  }
+  let bitmap;
+  try {
+    bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+  } catch {
+    throw new Error("Não foi possível abrir a imagem. Envie uma foto em JPG ou PNG, ou um PDF.");
+  }
+  const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(bitmap.width * scale);
+  canvas.height = Math.round(bitmap.height * scale);
+  const context = canvas.getContext("2d");
+  context.fillStyle = "#fff";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close?.();
+  for (const quality of [0.75, 0.6, 0.45]) {
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", quality));
+    if (blob && blob.size <= SIGNED_LIMIT) return toBase64(blob);
+  }
+  throw new Error("A foto ficou maior que 1 MB mesmo depois de reduzida. Tire a foto mais de perto, só do recibo.");
+}
+
+$("paymentRows").addEventListener("click", event => {
+  const seq = event.target.closest("[data-attach-signed]")?.dataset.attachSigned;
+  if (!seq || !paymentLocked()) return;
+  signedSeq = Number(seq);
+  $("signedFile").value = "";
+  $("signedFile").click();
+});
+
+$("signedFile").addEventListener("change", async () => {
+  const file = $("signedFile").files[0];
+  const seq = signedSeq;
+  if (!file || !seq || !paymentBatch) return;
+  const item = paymentBatch.itens.find(row => row.seq === seq);
+  showMessage("paymentError", "");
+  notify(`Enviando o recibo assinado de ${item?.nome ?? "funcionário"}...`);
+  try {
+    const arquivo = await signedPayload(file);
+    paymentBatch = await api(`pagamentos/${paymentBatch.id}/recibos/${seq}/assinado`, jsonRequest("POST", { arquivo }));
+    renderPaymentDialog();
+    notify("Recibo assinado anexado.");
+  } catch (error) {
+    showMessage("paymentError", error.message);
+  } finally {
+    signedSeq = null;
+  }
+});
