@@ -72,6 +72,7 @@ function applySnapshot(snapshot) {
   $("syncGate").hidden = true;
   if (!isAdmin()) {
     accessUsers = [];
+    accessLoaded = false;
     $("accessTable").replaceChildren();
     if (document.querySelector(".page.active[data-admin]")) showPage("overview");
   }
@@ -109,6 +110,7 @@ async function sync() {
       showPage("overview");
       $("accessTable").replaceChildren();
       accessUsers = [];
+      accessLoaded = false;
     }
     showMessage("initialError", error.message || "Acesse novamente com seu login.");
   } finally {
@@ -496,7 +498,12 @@ function fillTaskPersonFilter() {
   for (const task of tasksByUnit()) if (task.status !== "Concluída") open.set(task.personId ?? null, (open.get(task.personId ?? null) ?? 0) + 1);
   const count = key => open.get(key) ? ` (${open.get(key)})` : "";
   const me = myPerson();
-  const people = data.people.filter(person => person.id !== me?.id && ((person.employmentStatus ?? "Ativo") === "Ativo" || open.has(person.id)))
+  // No filtro entram só as pessoas com acesso ativo ao portal (e quem ainda tem tarefas abertas).
+  if (isAdmin() && !accessLoaded) loadAccessUsers();
+  const portal = new Set(accessUsers.filter(user => user.ativo).map(user => user.email.trim().toLowerCase()));
+  const hasPortal = person => !isAdmin() || !portal.size || portal.has(person.email?.trim().toLowerCase());
+  const people = data.people.filter(person => person.id !== me?.id &&
+      (open.has(person.id) || (hasPortal(person) && (person.employmentStatus ?? "Ativo") === "Ativo")))
     .sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
   const total = [...open.values()].reduce((sum, value) => sum + value, 0);
   const markup = `<option value="me">Minhas tarefas${me ? count(me.id) : ""}</option>
@@ -751,6 +758,7 @@ $("filterPeopleStatus").onchange = renderPeople;
 $("filterPeopleJob").onchange = renderPeople;
 
 let accessUsers = [];
+let accessLoaded = false;
 let editingAccess;
 let loadingAccess = false;
 
@@ -773,9 +781,12 @@ async function loadAccessUsers() {
     const { users } = await api("access-users");
     if (!isAdmin()) return;
     accessUsers = users;
+    accessLoaded = true;
     renderAccessUsers();
+    renderTasks();
   } catch (error) {
     accessUsers = [];
+    accessLoaded = true; // Sem a lista, o filtro de tarefas mostra todos, em vez de tentar de novo a cada tela.
     renderAccessUsers();
     showMessage("accessListError", error.message);
   } finally {
