@@ -3,6 +3,7 @@ import { handleAuth, sessionViewer } from "./auth.mjs";
 import { peopleRoute, hrRoute, hrImport, recordPeopleChanges, assertRemovable } from "./rh.mjs";
 import { paymentsRoute, signedFile } from "./pagamentos.mjs";
 import { documentsRoute } from "./documentos.mjs";
+import { pushRoute, notifyChat } from "./push.mjs";
 import { normalize, generateCashTasks, localDay, STATUSES, CHECKLIST } from "./public/model.mjs";
 import { validatePlan, analyzePlan, isPharmacist } from "./public/schedule.mjs";
 
@@ -421,7 +422,7 @@ const CHAT_FILE_LIMIT = 1024 * 1024;
 const CHAT_ENCODED_LIMIT = Math.ceil(CHAT_FILE_LIMIT / 3) * 4;
 const CHAT_FILE_NAME = /^[^/\\\p{C}]{1,180}\.(?:pdf|xlsx?|csv|png|jpe?g|webp)$/iu;
 
-async function chat(request, db, viewer) {
+async function chat(request, db, viewer, ctx) {
   if (request.method === "GET") {
     const params = new URL(request.url).searchParams;
     if (params.has("summary")) {
@@ -490,10 +491,20 @@ async function chat(request, db, viewer) {
     base64 = data;
   }
 
-  await db.prepare(
+  const inserted = await db.prepare(
     `INSERT INTO tarefas_chat (autor, envio, mensagem, arquivo_nome, arquivo_base64, criada_em)
      VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(autor, envio) DO NOTHING`
   ).bind(viewer.email, sendId, message, filename, base64, Date.now()).run();
+  // Reenvio da mesma mensagem (mesmo sendId) não notifica de novo.
+  if (inserted.meta?.changes === 1) {
+    const pending = (async () => {
+      const { data } = await load(db);
+      const person = data.people.find(row => row.email?.trim().toLowerCase() === viewer.email.toLowerCase());
+      await notifyChat(db, { author: viewer.email, authorName: person?.name || viewer.email, text: message,
+        hasFile: Boolean(filename), subject: new URL(request.url).origin });
+    })().catch(error => console.warn("Notificações do chat não enviadas.", error?.message));
+    if (ctx?.waitUntil) ctx.waitUntil(pending); else await pending;
+  }
   return json({ ok: true }, 201);
 }
 
@@ -521,7 +532,7 @@ async function chatAttachment(db, id, preview = false) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const path = new URL(request.url).pathname;
     if (!path.startsWith("/api/")) return env.ASSETS.fetch(request);
     try {
@@ -537,8 +548,10 @@ export default {
       const viewer = await getViewer(request, env);
       if (path === "/api/schedules" && ["GET", "PUT"].includes(request.method)) return await schedules(request, env.DB, viewer);
       if (path === "/api/chat" && ["GET", "POST"].includes(request.method)) {
-        return await chat(request, env.DB, viewer);
+        return await chat(request, env.DB, viewer, ctx);
       }
+      const pushPath = /^\/api\/push\/(chave|assinar|remover)$/.exec(path);
+      if (pushPath) return await pushRoute(request, env.DB, viewer, pushPath[1], { body, json, HttpError });
       const attachment = /^\/api\/chat\/(\d+)\/attachment$/.exec(path);
       if (attachment && request.method === "GET") return await chatAttachment(env.DB, Number(attachment[1]), new URL(request.url).searchParams.get("preview") === "1");
       if (path === "/api/preferences" && ["GET", "PUT"].includes(request.method)) {
@@ -582,6 +595,9 @@ export default {
       if (error instanceof HttpError) return json({ error: error.message }, error.status);
       if (/no such table: tarefas_rh_/.test(String(error?.message))) {
         return json({ error: "As tabelas de RH ainda não existem no banco. Aplique a migração 0007_rh_funcionarios.sql (veja o README)." }, 503);
+      }
+      if (/no such table: tarefas_push/.test(String(error?.message))) {
+        return json({ error: "As notificações ainda não foram instaladas no banco. Aplique a migração 0011_notificacoes_push.sql (veja o README)." }, 503);
       }
       if (/no such table: tarefas_documentos/.test(String(error?.message))) {
         return json({ error: "A tabela de documentos ainda não existe no banco. Aplique a migração 0010_documentos_unidades.sql (veja o README)." }, 503);

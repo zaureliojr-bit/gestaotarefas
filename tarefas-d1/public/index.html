@@ -193,7 +193,8 @@
         </section>
 
         <section class="page" id="page-chat">
-          <div class="page-heading"><div><h1>Chat geral</h1><p>Mensagens e arquivos visíveis para toda a equipe.</p></div></div>
+          <div class="page-heading"><div><h1>Chat geral</h1><p>Mensagens e arquivos visíveis para toda a equipe.</p></div><button class="btn btn-light" id="chatPush" type="button" hidden>🔔 Ativar notificações</button></div>
+          <p id="chatPushMessage" class="hr-note" hidden></p>
           <button class="btn btn-light" id="chatOlder" type="button" hidden>Ver mensagens anteriores</button>
           <p id="chatReadError" class="form-error" role="alert" hidden></p>
           <div id="chatMessages" class="card chat-messages" role="log" aria-label="Mensagens"></div>
