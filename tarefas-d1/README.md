@@ -27,6 +27,8 @@ alguém deixar a equipe. O primeiro acesso de Escritório ainda é criado no D1.
 A aba **Tarefas** abre em **Minhas tarefas**: as tarefas cujo responsável é o funcionário
 com o mesmo e-mail do login. O primeiro filtro troca para **Toda a equipe**, **Não
 atribuídas** ou um funcionário específico, com a contagem de tarefas abertas de cada um.
+Na lista de funcionários do filtro entram só as pessoas com acesso ativo ao portal (em
+Usuários e acessos) e quem ainda tem tarefas abertas.
 O filtro só muda o que aparece na tela; quem pode ver e alterar cada tarefa continua igual.
 Se a conta não estiver ligada a um funcionário, a lista explica como ligar.
 
