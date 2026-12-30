@@ -41,6 +41,7 @@
         <button class="nav-btn" data-page="units" data-admin><span>⌂</span> Unidades</button>
         <button class="nav-btn" data-page="departments" data-admin><span>▤</span> Departamentos</button>
         <button class="nav-btn" data-page="people" data-people><span>♙</span> Funcionários</button>
+        <button class="nav-btn" data-page="payments" data-admin><span aria-hidden="true">＄</span> Pagamentos</button>
         <button class="nav-btn" data-page="access" data-admin><span>▣</span> Usuários e acessos</button>
         <button class="nav-btn" data-page="reports"><span>▥</span> Relatórios</button>
         <button class="nav-btn" data-page="schedules" data-schedule><span>▦</span> Escalas e folgas</button>
@@ -149,6 +150,12 @@
           </div>
         </section>
 
+        <section class="page" id="page-payments" data-admin>
+          <div class="page-heading"><div><h1>Pagamentos</h1><p>Prêmios e outros pagamentos com recibo. Visível somente para o Escritório.</p></div><button class="btn btn-primary" id="newPayment">＋ Novo lote de recibos</button></div>
+          <article class="card table-wrap"><div class="card-heading"><h2>Lotes de recibos</h2></div><table><thead><tr><th>Data</th><th>Referente a</th><th>Recibos</th><th>Total</th><th>Situação</th><th>Ações</th></tr></thead><tbody id="paymentList"></tbody></table></article>
+          <article class="card table-wrap"><div class="card-heading"><div><h2>Total pago por mês e unidade</h2><p>Somente lotes marcados como pagos.</p></div></div><table><thead><tr><th>Mês</th><th>Unidade</th><th>Recibos</th><th>Total</th></tr></thead><tbody id="paymentSummary"></tbody></table></article>
+        </section>
+
         <section class="page" id="page-access" data-admin>
           <div class="page-heading"><div><h1>Usuários e acessos</h1><p>Gerencie quem pode acessar o Drogalink e quais unidades pode ver.</p></div><div class="person-actions"><button class="btn btn-light" id="refreshAccess">Atualizar lista</button><button class="btn btn-primary" id="addAccess">＋ Novo acesso</button></div></div>
           <article class="card activity-card">
@@ -247,6 +254,8 @@
       <label>Tipo<select id="unitType"><option value="store">Loja</option><option value="office">Administrativa</option></select></label>
       <label>CNPJ (opcional)<input id="unitCnpj" inputmode="numeric" maxlength="18" placeholder="00.000.000/0000-00"></label>
       <label>Endereço (opcional)<input id="unitAddress" maxlength="200" placeholder="Rua, número, bairro, cidade"></label>
+      <label>Razão social (opcional, usada nos recibos)<input id="unitLegalName" maxlength="150" placeholder="Ex.: Drogaria Rapida de Prudente"></label>
+      <label>Cidade do recibo (opcional)<input id="unitCity" maxlength="80" placeholder="Ex.: Diadema-SP"></label>
       <p id="unitError" class="form-error" role="alert" hidden></p>
       <div class="dialog-actions"><button type="button" class="btn btn-light" data-close="unitDialog">Cancelar</button><button class="btn btn-primary" type="submit">Salvar unidade</button></div>
     </form>
@@ -330,6 +339,31 @@
       <div id="hrHistory"></div>
     </div>
   </dialog>
+  <dialog id="paymentDialog" class="dialog" aria-labelledby="paymentDialogTitle">
+    <form id="paymentForm">
+      <div class="dialog-heading"><h2 id="paymentDialogTitle">Novo lote de recibos</h2><button type="button" class="close-btn" aria-label="Fechar" data-close="paymentDialog">×</button></div>
+      <p id="paymentStatus" class="hr-note"></p>
+      <div class="form-grid">
+        <label>Data dos recibos<input id="paymentDate" type="date" required></label>
+        <label>Referente a (padrão do lote)<input id="paymentReference" maxlength="200" required placeholder="Ex.: Prêmio por Performance."></label>
+      </div>
+      <div class="form-grid">
+        <label>Unidade<select id="paymentUnit"></select></label>
+        <label class="inline-check payment-check"><input type="checkbox" id="paymentInactive"> Mostrar férias, afastados e desligados</label>
+      </div>
+      <p id="paymentWarnings" class="payment-warnings" hidden></p>
+      <div class="table-wrap"><table class="payment-table"><thead><tr><th>Funcionário</th><th>Unidade</th><th>Valor (R$)</th><th>Referente a (se diferente)</th><th>Situação</th></tr></thead><tbody id="paymentRows"></tbody></table></div>
+      <p id="paymentTotal" class="payment-total"></p>
+      <p id="paymentError" class="form-error" role="alert" hidden></p>
+      <div class="dialog-actions payment-actions">
+        <button type="button" class="btn btn-light" id="deletePayment">Excluir rascunho</button>
+        <button type="button" class="btn btn-light" id="markPaymentPaid">Marcar como pago</button>
+        <button type="button" class="btn btn-light" id="printPayment">Imprimir recibos</button>
+        <button class="btn btn-primary" type="submit" id="savePayment">Salvar rascunho</button>
+      </div>
+    </form>
+  </dialog>
+  <div id="receiptPrint" class="receipt-print" aria-hidden="true"></div>
   <div id="toast" class="toast" role="status"></div>
   <script type="module" src="app.js"></script>
   <script type="module" src="pwa.js"></script>

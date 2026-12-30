@@ -1,4 +1,5 @@
 import { normalize, nextId, localDay, isDay, cleanCpf } from "./public/model.mjs";
+import { personPayments, personIdsWithPayments } from "./pagamentos.mjs";
 
 // Históricos de RH. Unidade e cargo também ficam no cadastro da rede (valor vigente),
 // porque tarefas e escalas usam esses campos. O salário fica só no histórico.
@@ -71,9 +72,11 @@ export async function assertRemovable(db, before, after, HttpError) {
        UNION ALL SELECT pessoa_id FROM tarefas_rh_cargos UNION ALL SELECT pessoa_id FROM tarefas_rh_unidades
      ) WHERE pessoa_id IN (SELECT value FROM json_each(?)) LIMIT 1`
   ).bind(JSON.stringify(removed.map(person => person.id))).first();
-  if (row) {
-    const name = removed.find(person => person.id === row.pessoa_id)?.name ?? "O funcionário";
-    throw new HttpError(409, `${name} tem histórico de RH e não pode ser excluído. Altere a situação para Desligado.`);
+  const paid = row ? null : [...await personIdsWithPayments(db, removed.map(person => person.id))][0];
+  const blocked = row?.pessoa_id ?? paid;
+  if (blocked !== undefined && blocked !== null) {
+    const name = removed.find(person => person.id === blocked)?.name ?? "O funcionário";
+    throw new HttpError(409, `${name} tem histórico de RH ou pagamentos e não pode ser excluído. Altere a situação para Desligado.`);
   }
 }
 
@@ -182,7 +185,11 @@ async function hrProfile(db, person, json) {
     cadastro: { cpf: record?.cpf ?? null, admissao: record?.data_admissao ?? null,
       atualizadoPor: record?.atualizado_por ?? null, atualizadoEm: record?.atualizado_em ?? null },
     historico: history,
-    vigente
+    vigente,
+    pagamentos: await personPayments(db, person.id).catch(error => {
+      if (/no such table: tarefas_pagamentos/.test(String(error?.message))) return [];
+      throw error;
+    })
   });
 }
 
