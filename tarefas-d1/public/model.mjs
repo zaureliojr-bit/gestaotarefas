@@ -33,6 +33,46 @@ export function cleanCnpj(value) {
 export const formatCpf = cpf => cpf ? cpf.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, "$1.$2.$3-$4") : "";
 export const formatCnpj = cnpj => cnpj ? cnpj.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5") : "";
 
+const UNITS_WORDS = ["", "um", "dois", "três", "quatro", "cinco", "seis", "sete", "oito", "nove", "dez", "onze", "doze",
+  "treze", "quatorze", "quinze", "dezesseis", "dezessete", "dezoito", "dezenove"];
+const TENS_WORDS = ["", "", "vinte", "trinta", "quarenta", "cinquenta", "sessenta", "setenta", "oitenta", "noventa"];
+const HUNDREDS_WORDS = ["", "cento", "duzentos", "trezentos", "quatrocentos", "quinhentos", "seiscentos", "setecentos", "oitocentos", "novecentos"];
+
+function upTo999(n) {
+  if (n === 100) return "cem";
+  const parts = [];
+  if (n >= 100) parts.push(HUNDREDS_WORDS[Math.floor(n / 100)]);
+  const rest = n % 100;
+  if (rest >= 20) parts.push(TENS_WORDS[Math.floor(rest / 10)], ...(rest % 10 ? [UNITS_WORDS[rest % 10]] : []));
+  else if (rest) parts.push(UNITS_WORDS[rest]);
+  return parts.join(" e ");
+}
+
+function wholeNumber(n) {
+  const groups = [
+    [Math.floor(n / 1_000_000), value => value === 1 ? "um milhão" : upTo999(value) + " milhões"],
+    [Math.floor(n / 1000) % 1000, value => value === 1 ? "mil" : upTo999(value) + " mil"],
+    [n % 1000, upTo999]
+  ].filter(([value]) => value);
+  // "mil e duzentos", "mil duzentos e cinquenta": usa "e" antes de um grupo menor que cem ou de centena redonda.
+  return groups.map(([value, words], index) =>
+    (index ? (value < 100 || value % 100 === 0 ? " e " : " ") : "") + words(value)).join("");
+}
+
+// Valor em centavos escrito por extenso, como nos recibos: "mil duzentos e cinquenta reais e cinquenta centavos".
+export function amountInWords(cents) {
+  if (!Number.isSafeInteger(cents) || cents <= 0 || cents >= 100_000_000_000) return "";
+  const reais = Math.floor(cents / 100);
+  const centavos = cents % 100;
+  const parts = [];
+  if (reais) {
+    const unit = reais === 1 ? " real" : reais % 1_000_000 === 0 ? " de reais" : " reais";
+    parts.push(wholeNumber(reais) + unit);
+  }
+  if (centavos) parts.push(upTo999(centavos) + (centavos === 1 ? " centavo" : " centavos"));
+  return parts.join(" e ");
+}
+
 export const unitNameKey = name => name.trim().toLocaleLowerCase("pt-BR");
 // Comparação de nomes e cargos na importação: ignora maiúsculas, acentos e espaços repetidos.
 export const looseKey = value => unitNameKey(value).normalize("NFD").replace(/\p{M}/gu, "").replace(/\s+/g, " ");
@@ -80,7 +120,9 @@ export function normalize(raw) {
       unit.id === "none" || typeof unit.name !== "string" ||
       !unit.name.trim() || unit.name.trim().length > 100 || typeof unit.store !== "boolean" ||
       (unit.cnpj !== undefined && unit.cnpj !== "" && cleanCnpj(unit.cnpj) !== unit.cnpj) ||
-      (unit.address !== undefined && (typeof unit.address !== "string" || unit.address.length > 200))) ||
+      (unit.address !== undefined && (typeof unit.address !== "string" || unit.address.length > 200)) ||
+      (unit.legalName !== undefined && (typeof unit.legalName !== "string" || unit.legalName.length > 150)) ||
+      (unit.city !== undefined && (typeof unit.city !== "string" || unit.city.length > 80))) ||
       new Set(units.map(unit => unit.id)).size !== units.length ||
       new Set(units.map(unit => unitNameKey(unit.name))).size !== units.length) {
     throw new Error("Unidades inválidas");
@@ -124,7 +166,8 @@ export function normalize(raw) {
   schedules.forEach(validatePlan);
   return {
     units: units.map(unit => ({
-      id: unit.id, name: unit.name.trim(), store: unit.store, cnpj: unit.cnpj ?? "", address: (unit.address ?? "").trim()
+      id: unit.id, name: unit.name.trim(), store: unit.store, cnpj: unit.cnpj ?? "", address: (unit.address ?? "").trim(),
+      legalName: (unit.legalName ?? "").trim(), city: (unit.city ?? "").trim()
     })),
     departments: raw.departments,
     people: raw.people,

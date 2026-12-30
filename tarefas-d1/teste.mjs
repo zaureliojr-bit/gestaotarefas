@@ -203,7 +203,7 @@ newData.cashRoutines.push({ unitId: newUnit.id, active: true, nextDay: new Intl.
 assert.equal((await request(manager, "state", "PUT", { revision: 2, data: newData })).status, 403);
 assert.equal((await request(office, "state", "PUT", { revision: 2, data: newData })).status, 200);
 const newView = (await request(newManager)).body;
-assert.deepEqual(newView.data.units, [{ ...newUnit, cnpj: "", address: "" }]);
+assert.deepEqual(newView.data.units, [{ ...newUnit, cnpj: "", address: "", legalName: "", city: "" }]);
 assert.equal(newView.data.tasks.length, 2);
 assert.ok(newView.data.tasks.some(task => task.checklist));
 assert.ok(!(await request(manager)).body.data.units.some(unit => unit.id === newUnit.id));

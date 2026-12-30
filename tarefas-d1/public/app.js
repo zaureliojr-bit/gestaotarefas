@@ -1,4 +1,4 @@
-import { STATUSES, CHECKLIST, localDay, normalize, nextId, unitNameKey, importEmployees, looseKey, cleanCpf, cleanCnpj, formatCpf, formatCnpj } from "./model.mjs";
+import { STATUSES, CHECKLIST, localDay, normalize, nextId, unitNameKey, importEmployees, looseKey, cleanCpf, cleanCnpj, formatCpf, formatCnpj, amountInWords } from "./model.mjs";
 import { setupSchedules } from "./schedule-ui.mjs";
 
 const $ = id => document.getElementById(id);
@@ -169,12 +169,13 @@ const nextAction = {
 function showPage(name) {
   document.querySelectorAll(".page").forEach(page => page.classList.toggle("active", page.id === "page-" + name));
   document.querySelectorAll(".nav-btn").forEach(button => button.classList.toggle("active", button.dataset.page === name));
-  const titles = { overview: "Visão geral", tasks: "Tarefas", units: "Unidades", departments: "Departamentos", people: "Funcionários", schedules: "Escalas e folgas", access: "Usuários e acessos", reports: "Relatórios", notes: "Bloco de notas", chat: "Chat geral" };
+  const titles = { overview: "Visão geral", tasks: "Tarefas", units: "Unidades", departments: "Departamentos", people: "Funcionários", schedules: "Escalas e folgas", access: "Usuários e acessos", payments: "Pagamentos", reports: "Relatórios", notes: "Bloco de notas", chat: "Chat geral" };
   $("pageTitle").textContent = titles[name];
   $("breadcrumb").textContent = titles[name];
   $("sidebar").classList.remove("open");
-  $("unitToolbar").hidden = name === "notes" || name === "chat" || name === "schedules";
+  $("unitToolbar").hidden = name === "notes" || name === "chat" || name === "schedules" || name === "payments";
   if (name === "access") loadAccessUsers();
+  if (name === "payments") loadPayments();
   if (name === "notes") loadNotes();
   if (name === "chat") refreshChat();
   if (name === "schedules") scheduleUI.open();
@@ -564,6 +565,8 @@ function renderUnits() {
       <div class="dept-stats">${unit.store ? "Loja" : "Administrativa"}</div>
       ${unit.cnpj ? `<div class="dept-stats">CNPJ: ${esc(formatCnpj(unit.cnpj))}</div>` : ""}
       ${unit.address ? `<div class="dept-stats">${esc(unit.address)}</div>` : ""}
+      ${unit.legalName ? `<div class="dept-stats">Razão social: ${esc(unit.legalName)}</div>` : ""}
+      ${unit.city ? `<div class="dept-stats">Cidade do recibo: ${esc(unit.city)}</div>` : ""}
       <div class="dept-stats">Código de acesso da unidade: <code>${esc(unit.id)}</code></div>
       <div class="department-actions"><button class="small-btn" data-edit-unit="${esc(unit.id)}">Editar</button></div>
     </article>`
@@ -579,6 +582,8 @@ function openUnit(unit) {
   $("unitType").disabled = Boolean(unit);
   $("unitCnpj").value = formatCnpj(unit?.cnpj ?? "");
   $("unitAddress").value = unit?.address ?? "";
+  $("unitLegalName").value = unit?.legalName ?? "";
+  $("unitCity").value = unit?.city ?? "";
   showMessage("unitError", "");
   $("unitDialog").showModal();
 }
@@ -606,10 +611,12 @@ $("unitForm").addEventListener("submit", async event => {
     return;
   }
   const address = $("unitAddress").value.trim();
+  const legalName = $("unitLegalName").value.trim();
+  const city = $("unitCity").value.trim();
   if (await commit(next => {
     const unit = next.units.find(row => row.id === id);
-    if (unit) Object.assign(unit, { name, cnpj, address });
-    else next.units.push({ id: crypto.randomUUID(), name, store, cnpj, address });
+    if (unit) Object.assign(unit, { name, cnpj, address, legalName, city });
+    else next.units.push({ id: crypto.randomUUID(), name, store, cnpj, address, legalName, city });
   }, id ? "Unidade atualizada." : "Unidade cadastrada.", "unitError")) {
     $("unitDialog").close();
   }
@@ -1258,7 +1265,9 @@ function renderHr(profile) {
     return `<h3>Histórico de ${label.toLowerCase()}</h3><div class="table-wrap"><table><thead><tr><th>Início</th><th>${label}</th><th>Origem</th><th>Motivo</th><th>Registrado por</th><th>Em</th></tr></thead><tbody>${
       rows.map(row => `<tr><td>${esc(dayLabel(row.data_inicio))}</td><td><b>${esc(hrValue(kind, row.valor))}</b></td><td>${esc(hrOrigins[row.origem])}</td><td>${esc(row.motivo)}</td><td>${esc(row.registrado_por)}</td><td>${esc(new Date(row.registrado_em).toLocaleString("pt-BR"))}</td></tr>`).join("") ||
       '<tr><td colspan="6" class="empty">Nenhum lançamento.</td></tr>'}</tbody></table></div>`;
-  }).join("");
+  }).join("") + `<h3>Histórico de pagamentos</h3><div class="table-wrap"><table><thead><tr><th>Data</th><th>Valor</th><th>Referente a</th><th>Unidade</th><th>Recibo</th><th>Situação</th></tr></thead><tbody>${
+    (profile.pagamentos ?? []).map(row => `<tr><td>${esc(dayLabel(row.data_recibo))}</td><td><b>${esc(money(row.valor))}</b></td><td>${esc(row.referente)}</td><td>${esc(row.unidade)}</td><td>Nº ${esc(row.lote)}/${esc(row.seq)}</td><td>${row.situacao === "pago" ? '<span class="tag tag-concluida">Pago</span>' : '<span class="tag tag-pendente">Rascunho</span>'}</td></tr>`).join("") ||
+    '<tr><td colspan="6" class="empty">Nenhum pagamento.</td></tr>'}</tbody></table></div>`;
 }
 
 function updateHrKind() {
@@ -1474,3 +1483,237 @@ async function start() {
 }
 $("retrySync").onclick = start;
 start();
+
+// Pagamentos com recibo: somente o escritório. Os recibos guardam uma cópia dos dados do cadastro.
+const MONTHS = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
+const centsText = cents => (cents / 100).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const monthLabel = month => { const [year, number] = month.split("-").map(Number); return `${MONTHS[number - 1]} de ${year}`; };
+const paymentTag = status => status === "pago" ? '<span class="tag tag-concluida">Pago</span>' : '<span class="tag tag-pendente">Rascunho</span>';
+let paymentBatch = null;
+let lastReference = "";
+const paymentValues = new Map();
+const paymentLocked = () => paymentBatch?.situacao === "pago";
+const jsonRequest = (method, payload) => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+
+async function loadPayments() {
+  if (!isAdmin()) return;
+  try {
+    const { lotes, resumo } = await api("pagamentos");
+    lastReference = lotes[0]?.referente ?? "";
+    $("paymentList").innerHTML = lotes.map(batch => `<tr><td>${esc(dayLabel(batch.dataRecibo))}</td><td>${esc(batch.referente)}</td>
+      <td>${batch.quantidade}</td><td><b>${esc(money(batch.total))}</b></td><td>${paymentTag(batch.situacao)}</td>
+      <td><button class="small-btn" data-open-payment="${batch.id}">${batch.situacao === "pago" ? "Ver e reimprimir" : "Abrir"}</button></td></tr>`).join("") ||
+      '<tr><td colspan="6" class="empty">Nenhum lote de recibos.</td></tr>';
+    $("paymentSummary").innerHTML = resumo.map(row => `<tr><td>${esc(monthLabel(row.mes))}</td><td>${esc(row.unidade)}</td>
+      <td>${row.quantidade}</td><td><b>${esc(money(row.total))}</b></td></tr>`).join("") ||
+      '<tr><td colspan="4" class="empty">Nenhum pagamento marcado como pago.</td></tr>';
+  } catch (error) {
+    $("paymentList").innerHTML = `<tr><td colspan="6" class="empty">${esc(error.message)}</td></tr>`;
+    $("paymentSummary").replaceChildren();
+  }
+}
+
+$("newPayment").onclick = () => openPayment(null);
+$("paymentList").onclick = event => {
+  const id = event.target.closest("[data-open-payment]")?.dataset.openPayment;
+  if (id) openPayment(Number(id));
+};
+
+async function openPayment(id) {
+  try {
+    paymentBatch = id === null ? null : await api("pagamentos/" + id);
+  } catch (error) {
+    return notify(error.message);
+  }
+  paymentValues.clear();
+  for (const item of paymentBatch?.itens ?? []) {
+    paymentValues.set(item.pessoaId, { valor: centsText(item.valor), referente: item.referente === paymentBatch.referente ? "" : item.referente });
+  }
+  $("paymentDate").value = paymentBatch?.dataRecibo ?? localDay();
+  $("paymentReference").value = paymentBatch?.referente ?? lastReference;
+  $("paymentUnit").innerHTML = '<option value="">Todas as unidades</option>' +
+    data.units.map(unit => `<option value="${esc(unit.id)}">${esc(unit.name)}</option>`).join("");
+  $("paymentInactive").checked = false;
+  showMessage("paymentError", "");
+  renderPaymentDialog();
+  $("paymentDialog").showModal();
+}
+
+function paymentState(personId) {
+  const person = data.people.find(row => row.id === personId);
+  if (!data.units.some(unit => unit.id === person?.unitId)) return ["Sem unidade", "bad"];
+  const value = paymentValues.get(personId)?.valor.trim() ?? "";
+  if (!value) return ["–", ""];
+  if (parseMoney(value) === null) return ["Valor inválido", "bad"];
+  const saved = paymentBatch?.itens.find(item => item.pessoaId === personId);
+  if (saved && !saved.cpf) return ["Sem CPF no RH", "warn"];
+  return ["Pronto", "ok"];
+}
+
+function renderPaymentDialog() {
+  const locked = paymentLocked();
+  const batch = paymentBatch;
+  $("paymentDialogTitle").textContent = batch ? `Lote de recibos nº ${batch.id}` : "Novo lote de recibos";
+  $("paymentStatus").textContent = !batch ? "Digite o valor de cada funcionário que vai receber. Quem ficar sem valor não gera recibo." :
+    locked ? `Pago em ${new Date(batch.pagoEm).toLocaleString("pt-BR")} por ${batch.pagoPor}. O lote não pode mais ser alterado, só reimpresso.` :
+    `Rascunho salvo por ${batch.atualizadoPor} em ${new Date(batch.atualizadoEm).toLocaleString("pt-BR")}. Depois de marcar como pago, o lote fica fechado.`;
+  for (const id of ["paymentDate", "paymentReference", "paymentInactive"]) $(id).disabled = locked;
+  $("savePayment").hidden = locked;
+  $("markPaymentPaid").hidden = locked || !batch;
+  $("deletePayment").hidden = locked || !batch;
+  const unitFilter = $("paymentUnit").value;
+  let rows;
+  if (locked) {
+    rows = batch.itens.filter(item => !unitFilter || item.unitId === unitFilter).map(item => `<tr><td>${esc(item.nome)}</td><td>${esc(item.unidade)}</td>
+      <td><b>${esc(centsText(item.valor))}</b></td><td>${item.referente === batch.referente ? "" : esc(item.referente)}</td>
+      <td>${item.cpf ? '<span class="payment-ok">Pago</span>' : '<span class="payment-warn">Pago · sem CPF</span>'}</td></tr>`);
+  } else {
+    const showAll = $("paymentInactive").checked;
+    rows = data.people.filter(person => (!unitFilter || person.unitId === unitFilter) &&
+        (showAll || person.employmentStatus === "Ativo" || paymentValues.get(person.id)?.valor.trim()))
+      .sort((a, b) => unitName(a.unitId).localeCompare(unitName(b.unitId), "pt-BR") || a.name.localeCompare(b.name, "pt-BR"))
+      .map(person => {
+        const value = paymentValues.get(person.id) ?? { valor: "", referente: "" };
+        const [label, kind] = paymentState(person.id);
+        return `<tr data-payment-person="${person.id}"><td>${esc(person.name)}${person.employmentStatus === "Ativo" ? "" : ` <small>(${esc(person.employmentStatus)})</small>`}</td>
+          <td>${esc(unitName(person.unitId))}</td>
+          <td><input data-payment-value inputmode="decimal" maxlength="15" placeholder="0,00" value="${esc(value.valor)}" aria-label="Valor de ${esc(person.name)}"></td>
+          <td><input data-payment-reference maxlength="200" value="${esc(value.referente)}" aria-label="Referente a, para ${esc(person.name)}"></td>
+          <td data-payment-state class="payment-${kind}">${esc(label)}</td></tr>`;
+      });
+  }
+  $("paymentRows").innerHTML = rows.join("") || '<tr><td colspan="5" class="empty">Nenhum funcionário nesta unidade.</td></tr>';
+  updatePaymentTotals();
+}
+
+function updatePaymentTotals() {
+  let count = 0;
+  let total = 0;
+  const units = new Set();
+  if (paymentLocked()) {
+    for (const item of paymentBatch.itens) { count++; total += item.valor; }
+  } else {
+    for (const [personId, value] of paymentValues) {
+      const cents = parseMoney(value.valor.trim());
+      if (cents === null) continue;
+      count++;
+      total += cents;
+      units.add(data.people.find(person => person.id === personId)?.unitId);
+    }
+  }
+  $("paymentTotal").textContent = `${count} ${count === 1 ? "recibo" : "recibos"} · Total ${money(total)}` +
+    ($("paymentUnit").value ? " (todas as unidades do lote)" : "");
+  const missing = data.units.filter(unit => units.has(unit.id)).map(unit => {
+    const fields = [!unit.legalName && "razão social", !unit.cnpj && "CNPJ", !unit.city && "cidade do recibo"].filter(Boolean);
+    return fields.length ? `${unit.name} (${fields.join(", ")})` : "";
+  }).filter(Boolean);
+  $("paymentWarnings").textContent = missing.length ? "Complete em Unidades antes de imprimir: " + missing.join("; ") + "." : "";
+  $("paymentWarnings").hidden = !missing.length;
+}
+
+$("paymentUnit").onchange = renderPaymentDialog;
+$("paymentInactive").onchange = renderPaymentDialog;
+$("paymentRows").addEventListener("input", event => {
+  const row = event.target.closest("[data-payment-person]");
+  if (!row) return;
+  const personId = Number(row.dataset.paymentPerson);
+  paymentValues.set(personId, {
+    valor: row.querySelector("[data-payment-value]").value,
+    referente: row.querySelector("[data-payment-reference]").value
+  });
+  const [label, kind] = paymentState(personId);
+  const cell = row.querySelector("[data-payment-state]");
+  cell.textContent = label;
+  cell.className = "payment-" + kind;
+  updatePaymentTotals();
+});
+$("paymentDialog").addEventListener("close", () => { paymentBatch = null; loadPayments(); });
+
+function paymentPayload() {
+  const itens = [];
+  for (const [pessoaId, value] of paymentValues) {
+    if (!value.valor.trim()) continue;
+    const valor = parseMoney(value.valor.trim());
+    if (valor === null) throw new Error(`Confira o valor de ${personName(pessoaId)}. Exemplo: 1.250,50.`);
+    itens.push({ pessoaId, valor, ...(value.referente.trim() ? { referente: value.referente.trim() } : {}) });
+  }
+  if (!itens.length) throw new Error("Digite o valor de pelo menos um funcionário.");
+  return { dataRecibo: $("paymentDate").value, referente: $("paymentReference").value.trim(), itens };
+}
+
+async function savePaymentBatch() {
+  const payload = paymentPayload();
+  paymentBatch = paymentBatch
+    ? await api("pagamentos/" + paymentBatch.id, jsonRequest("PUT", { ...payload, versao: paymentBatch.versao }))
+    : await api("pagamentos", jsonRequest("POST", payload));
+  return paymentBatch;
+}
+
+async function paymentAction(button, action) {
+  button.disabled = true;
+  showMessage("paymentError", "");
+  try {
+    await action();
+  } catch (error) {
+    showMessage("paymentError", error.message);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+$("paymentForm").addEventListener("submit", event => {
+  event.preventDefault();
+  paymentAction($("savePayment"), async () => {
+    await savePaymentBatch();
+    renderPaymentDialog();
+    notify("Rascunho salvo.");
+  });
+});
+
+$("printPayment").onclick = () => paymentAction($("printPayment"), async () => {
+  if (!paymentLocked()) {
+    await savePaymentBatch();
+    renderPaymentDialog();
+  }
+  printReceipts(paymentBatch, $("paymentUnit").value);
+});
+
+$("markPaymentPaid").onclick = () => paymentAction($("markPaymentPaid"), async () => {
+  if (!confirm("Marcar o lote como pago? Depois disso ele não poderá mais ser alterado nem excluído, só reimpresso.")) return;
+  await savePaymentBatch();
+  paymentBatch = await api(`pagamentos/${paymentBatch.id}/pagar`, jsonRequest("POST", { versao: paymentBatch.versao }));
+  renderPaymentDialog();
+  notify("Lote marcado como pago.");
+});
+
+$("deletePayment").onclick = () => paymentAction($("deletePayment"), async () => {
+  if (!confirm("Excluir este rascunho de recibos?")) return;
+  await api("pagamentos/" + paymentBatch.id, jsonRequest("DELETE", { versao: paymentBatch.versao }));
+  $("paymentDialog").close();
+  notify("Rascunho excluído.");
+});
+
+function receiptMarkup(batch, item) {
+  const [year, month, day] = batch.dataRecibo.split("-").map(Number);
+  const payer = [`<b>${esc(item.razaoSocial)}</b>`, item.cnpj && `CNPJ ${esc(formatCnpj(item.cnpj))}`, item.endereco && esc(item.endereco)].filter(Boolean).join(", ");
+  return `<section class="receipt">
+    <header><span>Nº ${batch.id}/${item.seq}</span><strong>RECIBO</strong><span class="receipt-value">${esc(money(item.valor))}</span></header>
+    <p>Recebi de ${payer}, a importância de <b>${esc(amountInWords(item.valor))}</b>, referente a <b>${esc(item.referente)}</b></p>
+    <p>Para maior clareza, firmo o presente.</p>
+    <p class="receipt-date">${item.cidade ? esc(item.cidade) + ", " : ""}${day} de ${MONTHS[month - 1]} de ${year}.</p>
+    <footer><div class="receipt-line"></div><b>${esc(item.nome)}</b>${item.cpf ? `<span>CPF ${esc(formatCpf(item.cpf))}</span>` : ""}</footer>
+  </section>`;
+}
+
+// Três recibos por folha A4, como na planilha de mala direta. "Salvar como PDF" no diálogo de impressão gera o arquivo.
+function printReceipts(batch, unitId) {
+  const items = batch.itens.filter(item => !unitId || item.unitId === unitId);
+  if (!items.length) throw new Error("Nenhum recibo desta unidade no lote.");
+  $("receiptPrint").innerHTML = items.map(item => receiptMarkup(batch, item)).join("");
+  document.body.classList.add("printing-receipts");
+  window.addEventListener("afterprint", () => {
+    document.body.classList.remove("printing-receipts");
+    $("receiptPrint").replaceChildren();
+  }, { once: true });
+  window.print();
+}

@@ -60,9 +60,32 @@ um cadastro duplicado. O salário entra no histórico com a data de referência
 da planilha e não é repetido quando o mesmo arquivo é importado de novo.
 Campos vazios não apagam dados já gravados.
 
+## Pagamentos com recibo
+
+**Pagamentos** (somente Escritório) substitui a planilha de mala direta de recibos.
+Em **Novo lote de recibos**, informe a data, o "referente a" do lote e o valor de
+cada funcionário. A lista mostra os funcionários ativos; marque a opção para incluir
+férias, afastados e desligados. Quem fica sem valor não gera recibo, e cada linha pode
+ter um "referente a" próprio. **Imprimir recibos** grava o rascunho e abre a
+impressão com 3 recibos por folha A4, com o valor por extenso. Para gerar PDF,
+escolha "Salvar como PDF" no diálogo de impressão. Com uma unidade escolhida no
+filtro, só os recibos dela são impressos.
+
+O recibo usa a razão social, o CNPJ, o endereço e a cidade da unidade (em
+**Unidades**) e o nome e o CPF do funcionário (do RH). Esses dados são copiados para o
+lote ao gravar: mudanças posteriores no cadastro não alteram um recibo já pago.
+Enquanto o lote é rascunho, ele pode ser alterado e excluído. **Marcar como pago**
+fecha o lote: o banco bloqueia alteração e exclusão, e ele só pode ser reimpresso.
+Os pagamentos aparecem no histórico de cada funcionário, em **Funcionários → RH**,
+e o total pago por mês e unidade aparece na página de Pagamentos. Funcionários com
+pagamentos não podem ser excluídos do cadastro.
+
+Antes de publicar esta versão, aplique a migração `0008_pagamentos.sql`, da mesma
+forma que a `0007` (no Turso, execute cada instrução do arquivo no console SQL).
+
 ## Validação local
 
-Use Node.js 24 e execute `node teste.mjs` e `node teste-rh.mjs` nesta pasta. O teste usa SQLite em
+Use Node.js 24 e execute `node teste.mjs`, `node teste-rh.mjs` e `node teste-pagamentos.mjs` nesta pasta. O teste usa SQLite em
 memória, chaves de teste e requisições HTTP ao Worker. Nenhum dado real é usado.
 
 ## Publicar para o piloto
