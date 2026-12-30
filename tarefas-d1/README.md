@@ -96,9 +96,31 @@ Só o Escritório anexa e abre esses arquivos, e só em lotes marcados como pago
 Aplique antes a migração `0009_pagamentos_assinados.sql` (no Turso, uma instrução por
 vez). Sem ela, os pagamentos continuam funcionando e o envio avisa que falta a migração.
 
+## Documentos das lojas
+
+**Documentos das lojas** guarda alvarás, licenças, AVCB, cartão CNPJ, contratos e outros
+documentos de cada unidade, em PDF, JPG ou PNG de até 4 MB (imagens maiores são reduzidas
+no navegador). O botão **Documentos** no cartão de cada unidade, em Unidades, abre a lista
+já filtrada. Cada documento pode ter validade: a lista marca os vencidos e os que vencem em
+até 30 dias, e mostra um aviso no topo.
+
+| Perfil | Vê | Envia e edita | Arquiva |
+| --- | --- | --- | --- |
+| Escritório | Todas as unidades, inclusive arquivados | Todas as unidades | Sim |
+| Gestor de rede | Todas as unidades | Não | Não |
+| Gestor de unidade | A própria unidade | A própria unidade | Não |
+| Colaborador | A própria unidade, exceto os restritos à gestão | Não | Não |
+
+**Nova versão** envia o documento renovado e arquiva o anterior, que continua disponível
+para o Escritório em "Mostrar arquivados e versões anteriores". O banco não permite excluir
+documentos nem alterar o arquivo enviado. O arquivo é gravado em partes de cerca de 512 KB
+(tabela `tarefas_documentos_partes`), e a lista não carrega o conteúdo.
+
+Aplique antes a migração `0010_documentos_unidades.sql` (no Turso, uma instrução por vez).
+
 ## Validação local
 
-Use Node.js 24 e execute `node teste.mjs`, `node teste-rh.mjs` e `node teste-pagamentos.mjs` nesta pasta. O teste usa SQLite em
+Use Node.js 24 e execute `node teste.mjs`, `node teste-rh.mjs`, `node teste-pagamentos.mjs` e `node teste-documentos.mjs` nesta pasta. O teste usa SQLite em
 memória, chaves de teste e requisições HTTP ao Worker. Nenhum dado real é usado.
 
 ## Publicar para o piloto

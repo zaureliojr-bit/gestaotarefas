@@ -181,3 +181,11 @@
 .payment-table td:last-child{min-width:190px}
 .payment-table td .small-btn{text-decoration:none;display:inline-block;margin:2px 0 0 4px}
 #hrHistory a.small-btn{text-decoration:none}
+/* Documentos das lojas */
+.document-filters{grid-template-columns:2fr 1fr 1fr auto;align-items:center;margin-bottom:14px}
+.document-filters .inline-check{display:flex;align-items:center;gap:7px;font-size:11px;color:#475569;white-space:nowrap}
+.document-alerts{background:#fdecec;color:#9b2c2c;border-radius:9px;padding:11px 14px;font-size:12px;font-weight:700}
+.doc-expired{background:#fdecec;color:#b42318}
+.document-actions{white-space:nowrap}
+.document-actions .small-btn{text-decoration:none;display:inline-block;margin:2px 0}
+@media(max-width:700px){.document-filters{grid-template-columns:1fr}.document-actions{white-space:normal}}
