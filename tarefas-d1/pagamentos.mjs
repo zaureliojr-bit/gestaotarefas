@@ -8,6 +8,45 @@ const MAX_CENTS = 100_000_000;
 const SUMMARY = `id, data_recibo, referente, situacao, quantidade, total_centavos, versao, criado_por, criado_em,
   atualizado_por, atualizado_em, pago_por, pago_em`;
 
+const SIGNED_LIMIT = 1024 * 1024;
+const SIGNED_TABLE = /no such table: tarefas_pagamentos_assinados/;
+
+// Antes da migração 0009 não há recibos assinados: as consultas devolvem o valor vazio.
+async function withSigned(query, empty) {
+  try {
+    return await query();
+  } catch (error) {
+    if (SIGNED_TABLE.test(String(error?.message))) return empty;
+    throw error;
+  }
+}
+
+// Envios de recibo assinado de um lote, sem o arquivo. O mais recente de cada recibo é o que vale.
+async function signedOf(db, batchId) {
+  const { results } = await withSigned(() => db.prepare(
+    `SELECT id, seq, tipo, tamanho, enviado_por, enviado_em FROM tarefas_pagamentos_assinados
+     WHERE lote_id = ? ORDER BY seq, id`
+  ).bind(batchId).all(), { results: [] });
+  const latest = new Map(results.map(row => [row.seq, row.id]));
+  return results.map(row => ({
+    id: row.id, seq: row.seq, tipo: row.tipo, tamanho: row.tamanho, enviadoPor: row.enviado_por,
+    enviadoEm: row.enviado_em, substituido: latest.get(row.seq) !== row.id
+  }));
+}
+
+async function fullBatch(db, id, HttpError) {
+  const out = batchOut(await readBatch(db, id, HttpError), true);
+  out.assinados = await signedOf(db, id);
+  return out;
+}
+
+function fileType(bytes) {
+  if (bytes.length >= 3 && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) return "image/jpeg";
+  if (bytes.length >= 8 && [137, 80, 78, 71, 13, 10, 26, 10].every((byte, index) => bytes[index] === byte)) return "image/png";
+  if (bytes.length >= 5 && String.fromCharCode(...bytes.slice(0, 5)) === "%PDF-") return "application/pdf";
+  return null;
+}
+
 const text = (value, max) => typeof value === "string" && value.trim().length <= max ? value.trim() : null;
 
 function batchOut(row, withItems) {
@@ -80,7 +119,14 @@ async function listBatches(db, json) {
      FROM tarefas_pagamentos p, json_each(p.itens) i WHERE p.situacao = 'pago'
      GROUP BY mes, unidade ORDER BY mes DESC, unidade LIMIT 240`
   ).all();
-  return json({ lotes: results.map(row => batchOut(row, false)), resumo: months });
+  const { results: signed } = await withSigned(() => db.prepare(
+    "SELECT lote_id, COUNT(DISTINCT seq) AS n FROM tarefas_pagamentos_assinados GROUP BY lote_id"
+  ).all(), { results: [] });
+  const counts = new Map(signed.map(row => [row.lote_id, row.n]));
+  return json({
+    lotes: results.map(row => ({ ...batchOut(row, false), assinados: counts.get(row.id) ?? 0 })),
+    resumo: months
+  });
 }
 
 function expectVersion(input, HttpError) {
@@ -93,6 +139,51 @@ async function changed(db, id, HttpError) {
   if (!row) throw new HttpError(404, "Lote de pagamentos não encontrado.");
   if (row.situacao === "pago") throw new HttpError(409, "Este lote já foi marcado como pago e não pode mais ser alterado.");
   throw new HttpError(409, "O lote foi alterado em outra sessão. Reabra o lote e tente novamente.");
+}
+
+// Recibo assinado (foto ou PDF) de um recibo de lote pago. Um envio novo substitui o anterior, que fica guardado.
+async function attachSigned(request, db, viewer, id, seq, deps) {
+  const { body, HttpError } = deps;
+  const row = await readBatch(db, id, HttpError);
+  if (row.situacao !== "pago") throw new HttpError(409, "Marque o lote como pago antes de anexar os recibos assinados.");
+  const item = JSON.parse(row.itens)[seq - 1];
+  if (!item) throw new HttpError(404, "Recibo não encontrado neste lote.");
+  const input = await body(request, Math.ceil(SIGNED_LIMIT / 3) * 4 + 1024);
+  let bytes;
+  try {
+    if (typeof input.arquivo !== "string" || !/^[A-Za-z0-9+/]+={0,2}$/.test(input.arquivo)) throw new Error();
+    bytes = Uint8Array.from(atob(input.arquivo), char => char.charCodeAt(0));
+  } catch {
+    throw new HttpError(400, "Arquivo inválido.");
+  }
+  if (!bytes.length || bytes.length > SIGNED_LIMIT) throw new HttpError(413, "Envie um arquivo de até 1 MB.");
+  const type = fileType(bytes);
+  if (!type) throw new HttpError(415, "Envie uma foto (JPG ou PNG) ou um PDF.");
+  await db.prepare(
+    `INSERT INTO tarefas_pagamentos_assinados (lote_id, seq, pessoa_id, tipo, tamanho, arquivo_base64, enviado_por, enviado_em)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  ).bind(id, seq, item.p, type, bytes.length, input.arquivo, viewer.email, Date.now()).run();
+}
+
+// Arquivo de um recibo assinado. Imagens abrem no navegador; PDF é baixado.
+export async function signedFile(db, viewer, fileId, HttpError) {
+  if (viewer.role !== "office") throw new HttpError(403, "Os pagamentos são reservados ao escritório.");
+  const row = await db.prepare(
+    "SELECT lote_id, seq, tipo, arquivo_base64 FROM tarefas_pagamentos_assinados WHERE id = ?"
+  ).bind(fileId).first();
+  if (!row) throw new HttpError(404, "Recibo assinado não encontrado.");
+  const bytes = Uint8Array.from(atob(row.arquivo_base64), char => char.charCodeAt(0));
+  const pdf = row.tipo === "application/pdf";
+  const name = `recibo-${row.lote_id}-${row.seq}-assinado.${pdf ? "pdf" : row.tipo === "image/png" ? "png" : "jpg"}`;
+  return new Response(bytes, {
+    headers: {
+      "Content-Type": row.tipo,
+      "Content-Disposition": `${pdf ? "attachment" : "inline"}; filename="${name}"`,
+      "Content-Security-Policy": "sandbox; default-src 'none'; img-src 'self'",
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff"
+    }
+  });
 }
 
 export async function paymentsRoute(request, db, viewer, id, action, deps) {
@@ -114,7 +205,12 @@ export async function paymentsRoute(request, db, viewer, id, action, deps) {
     return json(batchOut(await readBatch(db, row.id, HttpError), true), 201);
   }
 
-  if (action === null && request.method === "GET") return json(batchOut(await readBatch(db, id, HttpError), true));
+  if (action === null && request.method === "GET") return json(await fullBatch(db, id, HttpError));
+
+  if (typeof action === "object" && action?.assinado && request.method === "POST") {
+    await attachSigned(request, db, viewer, id, action.assinado, deps);
+    return json(await fullBatch(db, id, HttpError), 201);
+  }
 
   if (action === null && request.method === "PUT") {
     const input = await body(request);
@@ -128,7 +224,7 @@ export async function paymentsRoute(request, db, viewer, id, action, deps) {
     ).bind(batch.day, batch.reference, JSON.stringify(batch.rows), batch.rows.length, batch.total,
       viewer.email, now, id, version).run();
     if (!result.meta.changes) await changed(db, id, HttpError);
-    return json(batchOut(await readBatch(db, id, HttpError), true));
+    return json(await fullBatch(db, id, HttpError));
   }
 
   if (action === "pagar" && request.method === "POST") {
@@ -139,7 +235,7 @@ export async function paymentsRoute(request, db, viewer, id, action, deps) {
        WHERE id = ? AND versao = ? AND situacao = 'rascunho'`
     ).bind(viewer.email, now, viewer.email, now, id, version).run();
     if (!result.meta.changes) await changed(db, id, HttpError);
-    return json(batchOut(await readBatch(db, id, HttpError), true));
+    return json(await fullBatch(db, id, HttpError));
   }
 
   if (action === null && request.method === "DELETE") {
@@ -155,14 +251,16 @@ export async function paymentsRoute(request, db, viewer, id, action, deps) {
 
 // Pagamentos de um funcionário, para o histórico do RH (mais recentes primeiro).
 export async function personPayments(db, personId) {
-  const { results } = await db.prepare(
+  const query = signed => db.prepare(
     `SELECT p.id AS lote, p.data_recibo, p.situacao, i.key + 1 AS seq,
             json_extract(i.value, '$.v') AS valor, json_extract(i.value, '$.r') AS referente,
-            json_extract(i.value, '$.un') AS unidade
+            json_extract(i.value, '$.un') AS unidade,
+            ${signed ? `(SELECT MAX(a.id) FROM tarefas_pagamentos_assinados a WHERE a.lote_id = p.id AND a.seq = i.key + 1)` : "NULL"} AS assinado
      FROM tarefas_pagamentos p, json_each(p.itens) i
      WHERE json_extract(i.value, '$.p') = ?
      ORDER BY p.data_recibo DESC, p.id DESC LIMIT 200`
   ).bind(personId).all();
+  const { results } = await withSigned(() => query(true), null) ?? await query(false);
   return results;
 }
 

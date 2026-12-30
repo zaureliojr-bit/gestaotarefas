@@ -177,3 +177,7 @@
   .receipt footer{margin:auto 0 0 auto;width:85mm;text-align:center;display:flex;flex-direction:column;font-size:10pt}
   .receipt-line{border-top:1px solid #000;margin-bottom:1.5mm}
 }
+.signed-meta{display:block;color:var(--muted);font-size:10px;margin-top:4px}
+.payment-table td:last-child{min-width:190px}
+.payment-table td .small-btn{text-decoration:none;display:inline-block;margin:2px 0 0 4px}
+#hrHistory a.small-btn{text-decoration:none}

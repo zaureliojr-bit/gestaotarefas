@@ -162,11 +162,40 @@ assert.equal((await call("office", "state", "PUT", { revision: later.revision, d
 const reread = (await call("office", "pagamentos/" + batch.id)).body;
 assert.deepEqual([reread.itens[0].nome, reread.itens[0].razaoSocial], ["Ana", "Drogaria Exemplo Ltda"]);
 
+// Recibos assinados: só em lote pago, só o escritório, foto ou PDF de até 1 MB; envio novo substitui o anterior.
+const b64 = bytes => Buffer.from(bytes).toString("base64");
+const jpeg = b64([255, 216, 255, 224, 0, 16, 74, 70, 73, 70]);
+const pdf = b64(Buffer.from("%PDF-1.4\n%teste"));
+const signedPath = n => `pagamentos/${batch.id}/recibos/${n}/assinado`;
+assert.equal((await call("gestorA", signedPath(1), "POST", { arquivo: jpeg })).status, 403);
+assert.equal((await call("office", signedPath(3), "POST", { arquivo: jpeg })).status, 404);
+assert.equal((await call("office", signedPath(1), "POST", { arquivo: b64(Buffer.from("<script>")) })).status, 415);
+assert.equal((await call("office", signedPath(1), "POST", { arquivo: "não é base64" })).status, 400);
+assert.equal((await call("office", signedPath(1), "POST", { arquivo: b64(Buffer.alloc(1024 * 1024 + 1, 255)) })).status, 413);
+let signed = await call("office", signedPath(1), "POST", { arquivo: jpeg });
+assert.equal(signed.status, 201);
+assert.deepEqual(signed.body.assinados.map(a => [a.seq, a.tipo, a.substituido]), [[1, "image/jpeg", false]]);
+signed = await call("office", signedPath(1), "POST", { arquivo: pdf });
+assert.deepEqual(signed.body.assinados.map(a => [a.seq, a.tipo, a.substituido]), [[1, "image/jpeg", true], [1, "application/pdf", false]]);
+const latest = signed.body.assinados.at(-1).id;
+const file = await worker.fetch(new Request(domain + "/api/pagamentos/assinados/" + latest, { headers: { "Cf-Access-Jwt-Assertion": auth.office } }), env);
+assert.deepEqual([file.status, file.headers.get("Content-Type"), Buffer.from(await file.arrayBuffer()).toString("base64")], [200, "application/pdf", pdf]);
+assert.match(file.headers.get("Content-Disposition"), /^attachment; filename="recibo-\d+-1-assinado.pdf"$/);
+const image = await worker.fetch(new Request(domain + "/api/pagamentos/assinados/" + signed.body.assinados[0].id, { headers: { "Cf-Access-Jwt-Assertion": auth.office } }), env);
+assert.deepEqual([image.headers.get("Content-Type"), image.headers.get("Content-Disposition").split(";")[0]], ["image/jpeg", "inline"]);
+const denied = await worker.fetch(new Request(domain + "/api/pagamentos/assinados/" + latest, { headers: { "Cf-Access-Jwt-Assertion": auth.rede } }), env);
+assert.equal(denied.status, 403);
+assert.throws(() => sql.prepare("DELETE FROM tarefas_pagamentos_assinados").run(), /não pode ser excluído/);
+assert.throws(() => sql.prepare("UPDATE tarefas_pagamentos_assinados SET tipo = 'image/png'").run(), /não pode ser alterado/);
+profile = (await call("office", "rh/pessoas/1")).body;
+assert.equal(profile.pagamentos[0].assinado, latest);
+
 // Rascunho pode ser excluído; a lista traz o total pago por mês e unidade.
 const draft = (await call("office", "pagamentos", "POST", { ...lote, dataRecibo: "2026-11-30", itens: [{ pessoaId: 2, valor: 7000 }] })).body;
 assert.equal((await call("office", "pagamentos/" + draft.id, "DELETE", { versao: 9 })).status, 409);
+assert.equal((await call("office", `pagamentos/${draft.id}/recibos/1/assinado`, "POST", { arquivo: jpeg })).status, 409);
 const list = (await call("office", "pagamentos")).body;
-assert.deepEqual(list.lotes.map(l => [l.id, l.situacao]), [[batch.id, "pago"], [draft.id, "rascunho"]]);
+assert.deepEqual(list.lotes.map(l => [l.id, l.situacao, l.assinados]), [[batch.id, "pago", 1], [draft.id, "rascunho", 0]]);
 assert.equal(list.lotes[0].itens, undefined);
 assert.deepEqual(list.resumo, [
   { mes: "2026-12", unidade: "Vila São Pedro", quantidade: 2, total: 105000 }

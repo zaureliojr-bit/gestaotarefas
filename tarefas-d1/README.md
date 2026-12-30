@@ -83,6 +83,19 @@ pagamentos não podem ser excluídos do cadastro.
 Antes de publicar esta versão, aplique a migração `0008_pagamentos.sql`, da mesma
 forma que a `0007` (no Turso, execute cada instrução do arquivo no console SQL).
 
+### Recibos assinados
+
+Quando os recibos voltam assinados, abra o lote pago e use **Anexar assinado** em cada
+recibo. No celular, o botão permite tirar a foto na hora. A foto é reduzida e convertida
+para JPEG antes do envio; PDF é aceito com até 1 MB. O lote mostra quantos recibos já
+foram anexados, e o histórico de pagamentos do funcionário, no RH, ganha o botão **Ver**.
+**Trocar** envia um arquivo novo para o mesmo recibo: o anterior fica guardado como
+substituído, porque o banco não permite alterar nem excluir um recibo assinado.
+Só o Escritório anexa e abre esses arquivos, e só em lotes marcados como pagos.
+
+Aplique antes a migração `0009_pagamentos_assinados.sql` (no Turso, uma instrução por
+vez). Sem ela, os pagamentos continuam funcionando e o envio avisa que falta a migração.
+
 ## Validação local
 
 Use Node.js 24 e execute `node teste.mjs`, `node teste-rh.mjs` e `node teste-pagamentos.mjs` nesta pasta. O teste usa SQLite em
