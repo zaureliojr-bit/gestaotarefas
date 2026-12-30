@@ -1,5 +1,5 @@
 const CACHE_PREFIX = "drogalink-tarefas-offline-";
-const CACHE_NAME = CACHE_PREFIX + "v1";
+const CACHE_NAME = CACHE_PREFIX + "v2";
 const OFFLINE_PAGE = "/offline.html";
 
 self.addEventListener("install", event => {
@@ -32,4 +32,36 @@ self.addEventListener("fetch", event => {
       status: 503, headers: { "Content-Type": "text/plain; charset=utf-8" }
     });
   }));
+});
+
+// Notificações do Chat geral. Várias mensagens seguidas viram uma só notificação com a contagem.
+const CHAT_TAG = "chat-geral";
+self.addEventListener("push", event => {
+  let message = {};
+  try { message = event.data?.json() ?? {}; } catch {}
+  event.waitUntil((async () => {
+    const open = await self.registration.getNotifications({ tag: CHAT_TAG });
+    const count = (open[0]?.data?.count ?? 0) + 1;
+    for (const notification of open) notification.close();
+    const author = message.author || "Nova mensagem";
+    await self.registration.showNotification(count > 1 ? `Chat geral · ${count} mensagens novas` : `Chat geral · ${author}`, {
+      body: count > 1 ? `Última de ${author}${message.body ? ": " + message.body : ""}` : message.body || "",
+      tag: CHAT_TAG, renotify: true, icon: "/icons/drogalink-192.png", badge: "/icons/drogalink-192.png",
+      data: { count, url: message.url || "/?pagina=chat" }
+    });
+  })());
+});
+
+self.addEventListener("notificationclick", event => {
+  event.notification.close();
+  const url = new URL(event.notification.data?.url || "/?pagina=chat", self.location.origin).href;
+  event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    const client = windows.find(row => new URL(row.url).origin === self.location.origin);
+    if (client) {
+      client.postMessage({ type: "abrir-chat" });
+      return client.focus();
+    }
+    return self.clients.openWindow(url);
+  })());
 });

@@ -55,6 +55,7 @@ function applySnapshot(snapshot) {
     applyTheme("light");
     loadTheme();
     resetChat();
+    pushStatus(true);
   }
   $("accountName").textContent = viewer.email;
   $("accountRole").textContent = accessRoles[viewer.role];
@@ -88,6 +89,7 @@ async function sync() {
   try {
     applySnapshot(await api("state"));
     showMessage("storageWarning", "");
+    openRequestedPage();
     if (!chatOlder.disabled) refreshChat();
   } catch (error) {
     // Oculta os dados em tela caso a sessão ou a concessão tenha expirado.
@@ -178,7 +180,10 @@ function showPage(name) {
   if (name === "payments") loadPayments();
   if (name === "documents") loadDocuments();
   if (name === "notes") loadNotes();
-  if (name === "chat") refreshChat();
+  if (name === "chat") {
+    refreshChat();
+    closeChatNotifications();
+  }
   if (name === "schedules") scheduleUI.open();
 }
 
@@ -2005,3 +2010,105 @@ $("documentForm").addEventListener("submit", async event => {
     button.textContent = editingDocument ? "Salvar" : "Enviar";
   }
 });
+
+// Notificações push do Chat geral, ativadas por aparelho.
+const appleDevice = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const installedApp = window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const pushSupported = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window && window.isSecureContext;
+const keyBytes = text => Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(text.length / 4) * 4, "=")), c => c.charCodeAt(0));
+
+function pushInfo(text) {
+  $("chatPushMessage").textContent = text;
+  $("chatPushMessage").hidden = !text;
+}
+
+async function currentSubscription() {
+  if (!pushSupported()) return null;
+  const registration = await navigator.serviceWorker.getRegistration("/");
+  return registration ? registration.pushManager.getSubscription() : null;
+}
+
+// Mostra o botão certo e, ao entrar, garante que a assinatura deste aparelho está no nome de quem está logado.
+async function pushStatus(register = false) {
+  const button = $("chatPush");
+  button.hidden = false;
+  button.disabled = false;
+  if (!pushSupported()) {
+    if (appleDevice && !installedApp) {
+      button.textContent = "🔔 Ativar notificações";
+      button.dataset.mode = "ios";
+    } else {
+      button.hidden = true;
+    }
+    return;
+  }
+  try {
+    const subscription = Notification.permission === "granted" ? await currentSubscription() : null;
+    button.dataset.mode = subscription ? "on" : "off";
+    button.textContent = subscription ? "🔕 Desativar notificações neste aparelho" : "🔔 Ativar notificações";
+    if (subscription && register) await api("push/assinar", jsonRequest("POST", { subscription: subscription.toJSON() }));
+  } catch (error) {
+    if (error.status === 503) button.hidden = true;
+  }
+}
+
+$("chatPush").onclick = async () => {
+  const button = $("chatPush");
+  pushInfo("");
+  if (button.dataset.mode === "ios") {
+    return pushInfo("No iPhone, as notificações só funcionam com o Tarefas na Tela de Início: no Safari, toque em Compartilhar e em Adicionar à Tela de Início. Depois abra pelo ícone e ative aqui.");
+  }
+  button.disabled = true;
+  try {
+    if (button.dataset.mode === "on") {
+      const subscription = await currentSubscription();
+      if (subscription) {
+        await api("push/remover", jsonRequest("POST", { endpoint: subscription.endpoint }));
+        await subscription.unsubscribe();
+      }
+      notify("Notificações desativadas neste aparelho.");
+    } else {
+      const permission = await Notification.requestPermission();
+      if (permission !== "granted") {
+        throw new Error(permission === "denied"
+          ? "As notificações estão bloqueadas neste navegador. Libere nas configurações do site (ícone ao lado do endereço) e tente de novo."
+          : "Permita as notificações quando o navegador perguntar.");
+      }
+      const { publicKey } = await api("push/chave");
+      const registration = await navigator.serviceWorker.ready;
+      let subscription = await registration.pushManager.getSubscription();
+      if (subscription) await subscription.unsubscribe();
+      subscription = await Promise.race([
+        registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(publicKey) }),
+        new Promise((_, reject) => setTimeout(() => reject(new Error("O serviço de notificações do navegador não respondeu. Verifique a conexão e tente de novo.")), 20000))
+      ]);
+      await api("push/assinar", jsonRequest("POST", { subscription: subscription.toJSON() }));
+      notify("Notificações ativadas neste aparelho.");
+      if (!appleDevice && !installedApp) pushInfo("No computador, o aviso chega com o navegador aberto, mesmo minimizado.");
+    }
+  } catch (error) {
+    pushInfo(error.message || "Não foi possível ativar as notificações.");
+  } finally {
+    await pushStatus();
+  }
+};
+
+async function closeChatNotifications() {
+  try {
+    const registration = pushSupported() && await navigator.serviceWorker.getRegistration("/");
+    if (registration) for (const notification of await registration.getNotifications({ tag: "chat-geral" })) notification.close();
+  } catch {}
+}
+
+function openRequestedPage() {
+  const params = new URLSearchParams(location.search);
+  if (params.get("pagina") !== "chat") return;
+  history.replaceState(null, "", location.pathname);
+  showPage("chat");
+}
+
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.addEventListener("message", event => {
+    if (event.data?.type === "abrir-chat" && viewer) showPage("chat");
+  });
+}

@@ -118,9 +118,27 @@ documentos nem alterar o arquivo enviado. O arquivo é gravado em partes de cerc
 
 Aplique antes a migração `0010_documentos_unidades.sql` (no Turso, uma instrução por vez).
 
+## Notificações do Chat geral
+
+No Chat geral, o botão **Ativar notificações** liga o aviso de mensagem nova no aparelho
+(PC ou celular). Cada pessoa ativa uma vez em cada aparelho; o mesmo botão desativa. Quem
+envia não é avisado, e várias mensagens seguidas viram uma só notificação com a contagem.
+Tocar na notificação abre o chat.
+
+- **Android e PC (Chrome, Edge, Firefox):** funciona com o navegador aberto ou o app instalado.
+- **iPhone (iOS 16.4 ou mais novo):** só com o Tarefas adicionado à Tela de Início
+  (Safari → Compartilhar → Adicionar à Tela de Início), aberto pelo ícone.
+
+As notificações usam Web Push com chaves VAPID que o próprio sistema cria no primeiro uso e
+guarda em `tarefas_push_chave`; não há segredo para configurar. Os aparelhos ficam em
+`tarefas_push` e são removidos quando o serviço de push informa que deixaram de existir.
+Pessoas com acesso desativado não recebem. Cada mensagem avisa no máximo 40 aparelhos.
+
+Aplique antes a migração `0011_notificacoes_push.sql` (no Turso, uma instrução por vez).
+
 ## Validação local
 
-Use Node.js 24 e execute `node teste.mjs`, `node teste-rh.mjs`, `node teste-pagamentos.mjs` e `node teste-documentos.mjs` nesta pasta. O teste usa SQLite em
+Use Node.js 24 e execute `node teste.mjs`, `node teste-rh.mjs`, `node teste-pagamentos.mjs`, `node teste-documentos.mjs` e `node teste-push.mjs` nesta pasta. O teste usa SQLite em
 memória, chaves de teste e requisições HTTP ao Worker. Nenhum dado real é usado.
 
 ## Publicar para o piloto
