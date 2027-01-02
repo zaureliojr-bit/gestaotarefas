@@ -111,4 +111,14 @@ assert.deepEqual((await state("office")).data.removedPeople.map(p => p.id), [2])
 current = await state("office");
 assert.equal((await call("office", "state", "PUT", { revision: current.revision, data: { ...current.data, removedPeople: [{ ...current.data.people[0], removedAt: 1 }] } })).status, 400);
 
+// Cadastro novo (que ganha histórico de unidade e cargo sozinho) também pode ser excluído, como um duplicado por engano.
+current = await state("office");
+const dup = { ...person(9, "Ana", "", "parque-sao-bernardo") };
+saved = await call("office", "state", "PUT", { revision: current.revision, data: { ...current.data, people: [...current.data.people, dup] } });
+assert.equal(saved.status, 200);
+assert.ok(sql.prepare("SELECT COUNT(*) AS n FROM tarefas_rh_unidades WHERE pessoa_id = 9").get().n > 0);
+saved = await call("office", "state", "PUT", { revision: saved.body.revision, data: { ...saved.body.data, people: saved.body.data.people.filter(p => p.id !== 9) } });
+assert.equal(saved.status, 200);
+assert.ok(saved.body.data.removedPeople.some(p => p.id === 9));
+
 console.log("teste-excluidos: ok");

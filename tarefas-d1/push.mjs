@@ -52,13 +52,16 @@ export async function encryptPayload(subscription, text) {
   return concat(salt, new Uint8Array([0, 0, 16, 0, asPublic.length]), asPublic, cipher);
 }
 
+// Serviços de push dos navegadores: Chrome e Android (Google), Firefox (Mozilla), Safari e iPhone (Apple), Edge (Microsoft).
+const PUSH_HOSTS = /^(?:fcm\.googleapis\.com|(?:[a-z0-9-]+\.)*push\.services\.mozilla\.com|(?:[a-z0-9-]+\.)*push\.apple\.com|(?:[a-z0-9-]+\.)*notify\.windows\.com)$/;
+
 function validSubscription(input) {
   const endpoint = input?.endpoint;
   const p256dh = input?.keys?.p256dh;
   const auth = input?.keys?.auth;
   let url;
   try { url = new URL(endpoint); } catch { return null; }
-  if (url.protocol !== "https:" || endpoint.length > 1000) return null;
+  if (url.protocol !== "https:" || url.username || url.password || url.port || endpoint.length > 1000 || !PUSH_HOSTS.test(url.hostname)) return null;
   if (typeof p256dh !== "string" || !/^[A-Za-z0-9_-]{80,100}$/.test(p256dh) || unb64url(p256dh).length !== 65) return null;
   if (typeof auth !== "string" || !/^[A-Za-z0-9_-]{16,32}$/.test(auth) || unb64url(auth).length !== 16) return null;
   return { endpoint, p256dh, auth };

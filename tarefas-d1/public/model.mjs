@@ -228,8 +228,19 @@ export function importEmployees(data, rows, mapping) {
     const name = row.name.trim();
     const email = row.email.trim().toLowerCase();
     const jobTitle = row.jobTitle.trim();
-    const byName = data.people.find(p => p.unitId === unitId && looseKey(p.name) === looseKey(name));
     const byEmail = email && data.people.find(p => p.email.trim().toLowerCase() === email);
+    let byName = data.people.find(p => p.unitId === unitId && looseKey(p.name) === looseKey(name));
+    // Fora da unidade, o mesmo nome só é a mesma pessoa se os e-mails não disserem o contrário.
+    // Com mais de um cadastro assim não dá para saber qual é: vai para conflitos em vez de criar outro.
+    if (!byName && !byEmail) {
+      const elsewhere = data.people.filter(p => looseKey(p.name) === looseKey(name) &&
+        (!email || !p.email.trim() || p.email.trim().toLowerCase() === email));
+      if (elsewhere.length > 1) {
+        conflicts.push(name);
+        continue;
+      }
+      byName = elsewhere[0];
+    }
     if ((byEmail && ((byName && byName.id !== byEmail.id) || (byEmail.unitId && byEmail.unitId !== unitId))) ||
         (byName && email && byName.email && byName.email.trim().toLowerCase() !== email)) {
       conflicts.push(name);

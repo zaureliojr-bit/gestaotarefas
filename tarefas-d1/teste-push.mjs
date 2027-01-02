@@ -66,7 +66,7 @@ const pushed = [];
 const jwks = globalThis.fetch;
 const gone = new Set();
 globalThis.fetch = async (url, init) => {
-  if (!String(url).startsWith("https://push.example/")) return jwks(url, init);
+  if (!String(url).startsWith("https://fcm.googleapis.com/fcm/send/")) return jwks(url, init);
   pushed.push({ url: String(url), init });
   return new Response(null, { status: gone.has(String(url)) ? 410 : 201 });
 };
@@ -76,7 +76,7 @@ function device(name) {
   const ecdh = createECDH("prime256v1");
   ecdh.generateKeys();
   const auth = randomBytes(16);
-  return { ecdh, authSecret: auth, subscription: { endpoint: "https://push.example/" + name,
+  return { ecdh, authSecret: auth, subscription: { endpoint: "https://fcm.googleapis.com/fcm/send/" + name,
     keys: { p256dh: ecdh.getPublicKey().toString("base64url"), auth: auth.toString("base64url") } } };
 }
 function decrypt(dev, body) {
@@ -109,6 +109,14 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM tarefas_push_chave").get().n
 assert.equal((await call("office", "push/assinar", "POST", { subscription: { endpoint: "http://x", keys: {} } })).status, 400);
 const bad = device("ruim").subscription;
 assert.equal((await call("office", "push/assinar", "POST", { subscription: { ...bad, keys: { ...bad.keys, auth: "abc" } } })).status, 400);
+// Só endereços dos serviços de push dos navegadores: o servidor não envia para qualquer site.
+for (const endpoint of ["https://exemplo.com/x", "https://fcm.googleapis.com.exemplo.com/x", "https://apple.com/x", "https://push.services.mozilla.com@exemplo.com/x"]) {
+  assert.equal((await call("office", "push/assinar", "POST", { subscription: { ...bad, endpoint } })).status, 400, endpoint);
+}
+for (const endpoint of ["https://updates.push.services.mozilla.com/wpush/v2/x", "https://web.push.apple.com/Q/x", "https://wns2-bn3p.notify.windows.com/w/?token=x"]) {
+  assert.equal((await call("office", "push/assinar", "POST", { subscription: { ...device("ok").subscription, endpoint } })).status, 200, endpoint);
+  await call("office", "push/remover", "POST", { endpoint });
+}
 const pcOffice = device("pc-office"), celGestor = device("cel-gestor"), pcEquipe = device("pc-equipe"), celRede = device("cel-rede");
 for (const [who, dev] of [["office", pcOffice], ["gestorA", celGestor], ["equipeA", pcEquipe], ["rede", celRede]]) {
   assert.equal((await call(who, "push/assinar", "POST", { subscription: dev.subscription })).status, 200);
@@ -134,7 +142,7 @@ const [, t, k] = /^vapid t=([^,]+), k=(.+)$/.exec(first.init.headers.Authorizati
 assert.equal(k, key.body.publicKey);
 const [h, c, s] = t.split(".");
 const claims = JSON.parse(Buffer.from(c, "base64url"));
-assert.deepEqual([claims.aud, claims.sub], ["https://push.example", "https://tarefas.example.com"]);
+assert.deepEqual([claims.aud, claims.sub], ["https://fcm.googleapis.com", "https://tarefas.example.com"]);
 const raw = Buffer.from(k, "base64url");
 const pub = createPublicKey({ key: { kty: "EC", crv: "P-256", x: raw.subarray(1, 33).toString("base64url"), y: raw.subarray(33).toString("base64url") }, format: "jwk" });
 assert.ok(verify("sha256", Buffer.from(h + "." + c), { key: pub, dsaEncoding: "ieee-p1363" }, Buffer.from(s, "base64url")));
@@ -158,7 +166,7 @@ await call("gestorA", "chat", "POST", { text: "", sendId: crypto.randomUUID(), a
 assert.equal(decrypt(pcOffice, pushed.find(p => p.url === pcOffice.subscription.endpoint).init.body).body, "📎 Enviou um arquivo");
 
 // Serviço de push fora do ar não impede o envio da mensagem.
-globalThis.fetch = async (url, init) => String(url).startsWith("https://push.example/") ? Promise.reject(new TypeError("rede")) : jwks(url, init);
+globalThis.fetch = async (url, init) => String(url).startsWith("https://fcm.googleapis.com/fcm/send/") ? Promise.reject(new TypeError("rede")) : jwks(url, init);
 assert.equal((await send("gestorA", "Mesmo sem push")).status, 201);
 
 // Remover pelo dono.

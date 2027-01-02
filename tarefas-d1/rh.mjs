@@ -60,23 +60,16 @@ export async function recordPeopleChanges(db, before, after, email, day = localD
   }
 }
 
-// Funcionários com dados de RH não podem ser excluídos: o histórico precisa ser preservado
-// e o código da pessoa não pode ser reaproveitado por outro cadastro.
+// Quem tem pagamento não pode ser excluído: o recibo pago precisa continuar ligado a um cadastro ativo.
+// Histórico de RH não impede: o excluído fica guardado com o mesmo código e o histórico volta com ele.
 export async function assertRemovable(db, before, after, HttpError) {
   const kept = new Set(after.map(person => person.id));
   const removed = before.filter(person => !kept.has(person.id));
   if (!removed.length) return;
-  const row = await db.prepare(
-    `SELECT pessoa_id FROM (
-       SELECT pessoa_id FROM tarefas_rh_funcionarios UNION ALL SELECT pessoa_id FROM tarefas_rh_salarios
-       UNION ALL SELECT pessoa_id FROM tarefas_rh_cargos UNION ALL SELECT pessoa_id FROM tarefas_rh_unidades
-     ) WHERE pessoa_id IN (SELECT value FROM json_each(?)) LIMIT 1`
-  ).bind(JSON.stringify(removed.map(person => person.id))).first();
-  const paid = row ? null : [...await personIdsWithPayments(db, removed.map(person => person.id))][0];
-  const blocked = row?.pessoa_id ?? paid;
-  if (blocked !== undefined && blocked !== null) {
-    const name = removed.find(person => person.id === blocked)?.name ?? "O funcionário";
-    throw new HttpError(409, `${name} tem histórico de RH ou pagamentos e não pode ser excluído. Altere a situação para Desligado.`);
+  const paid = [...await personIdsWithPayments(db, removed.map(person => person.id))][0];
+  if (paid !== undefined && paid !== null) {
+    const name = removed.find(person => person.id === paid)?.name ?? "O funcionário";
+    throw new HttpError(409, `${name} tem pagamentos registrados e não pode ser excluído. Altere a situação para Desligado.`);
   }
 }
 
