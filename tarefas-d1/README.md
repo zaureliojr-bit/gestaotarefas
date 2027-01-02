@@ -38,9 +38,9 @@ Excluir um funcionário não apaga o cadastro: ele vai para **Funcionários → 
 Excluídos**, visível só para o Escritório, com a data e quem excluiu. O botão **Restaurar**
 devolve o cadastro com o mesmo código e os mesmos dados. A lista é mantida pelo servidor
 (`removedPeople` em `tarefas_rede`), então nenhuma tela consegue apagar alguém de vez, e
-um funcionário novo nunca recebe o código de um excluído. Continua valendo: quem tem
-tarefas precisa tê-las reatribuídas antes, e quem tem histórico de RH ou pagamentos não
-é excluído (use a situação Desligado).
+um funcionário novo nunca recebe o código de um excluído. O histórico de RH do excluído
+fica guardado e volta com ele. Continua valendo: quem tem tarefas precisa tê-las
+reatribuídas antes, e quem tem pagamentos não é excluído (use a situação Desligado).
 
 ## Dados de RH
 
@@ -55,7 +55,8 @@ cargo e unidade são registradas na data em que acontecem.
 Quando o Escritório muda a unidade ou o cargo pelo cadastro do funcionário, a
 mudança também entra no histórico, com a data do dia. Se a pessoa ainda não
 tinha histórico, o valor anterior é guardado como "valor anterior ao histórico".
-Funcionários com dados de RH não podem ser excluídos. Use a situação Desligado.
+Excluir um funcionário com dados de RH mantém o histórico, que volta se ele for restaurado.
+Para quem saiu da empresa, use a situação Desligado.
 
 CPF, salário e históricos ficam em tabelas próprias (`tarefas_rh_*`) e não são
 enviados com os dados gerais do painel. A regra de unidade é aplicada no

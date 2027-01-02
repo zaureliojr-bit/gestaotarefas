@@ -194,11 +194,17 @@ assert.throws(() => sql.prepare("UPDATE tarefas_rh_salarios SET valor_centavos =
 assert.throws(() => sql.prepare("DELETE FROM tarefas_rh_unidades").run(), /nao pode ser excluido/);
 assert.throws(() => sql.prepare("DELETE FROM tarefas_rh_cargos WHERE pessoa_id = 2").run(), /nao pode ser excluido/);
 
-// Funcionário com histórico de RH não pode ser excluído do cadastro.
+// Funcionário com histórico de RH pode ser excluído: vai para os excluídos, e o histórico fica guardado e volta com ele.
 office = await state("office");
+const kept = ["tarefas_rh_funcionarios", "tarefas_rh_unidades", "tarefas_rh_cargos", "tarefas_rh_salarios"].map(t => sql.prepare(`SELECT COUNT(*) AS n FROM ${t} WHERE pessoa_id = 1`).get().n);
+assert.ok(kept.some(Boolean));
 const removal = await call("office", "state", "PUT", { revision: office.revision, data: { ...office.data, people: office.data.people.filter(p => p.id !== 1) } });
-assert.equal(removal.status, 409);
-assert.match(removal.body.error, /Desligado/);
+assert.equal(removal.status, 200);
+assert.deepEqual(removal.body.data.removedPeople.map(p => p.id), [1]);
+const { removedAt, removedBy, ...back } = removal.body.data.removedPeople[0];
+const restored = await call("office", "state", "PUT", { revision: removal.body.revision, data: { ...removal.body.data, people: [...removal.body.data.people, back], removedPeople: [] } });
+assert.equal(restored.status, 200);
+assert.deepEqual(["tarefas_rh_funcionarios", "tarefas_rh_unidades", "tarefas_rh_cargos", "tarefas_rh_salarios"].map(t => sql.prepare(`SELECT COUNT(*) AS n FROM ${t} WHERE pessoa_id = 1`).get().n), kept);
 
 // Importação em lote da planilha de controle.
 const bulk = registros => call("office", "rh/importar", "POST", { referencia: "2026-12-16", registros });

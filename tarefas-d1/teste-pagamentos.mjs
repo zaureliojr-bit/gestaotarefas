@@ -139,7 +139,7 @@ const current = await state("office");
 const without = { ...current.data, people: current.data.people.filter(p => p.id !== 3) };
 const removal = await call("office", "state", "PUT", { revision: current.revision, data: without });
 assert.equal(removal.status, 409);
-assert.match(removal.body.error, /Caio tem histórico de RH ou pagamentos/);
+assert.match(removal.body.error, /Caio tem pagamentos registrados/);
 
 // Marcado como pago, o lote fica fechado: não muda nem é excluído, nem pelo banco.
 assert.equal((await call("office", "pagamentos/" + batch.id + "/pagar", "POST", { versao: 1 })).status, 409);
