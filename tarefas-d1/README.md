@@ -153,7 +153,8 @@ Tocar na notificação abre o chat.
 As notificações usam Web Push com chaves VAPID que o próprio sistema cria no primeiro uso e
 guarda em `tarefas_push_chave`; não há segredo para configurar. Os aparelhos ficam em
 `tarefas_push` e são removidos quando o serviço de push informa que deixaram de existir.
-Pessoas com acesso desativado não recebem. Cada mensagem avisa no máximo 40 aparelhos.
+Pessoas com acesso desativado não recebem. Cada mensagem avisa no máximo 40 aparelhos, e só
+são aceitos endereços dos serviços de push do Google, Mozilla, Apple e Microsoft.
 
 Aplique antes a migração `0011_notificacoes_push.sql` (no Turso, uma instrução por vez).
 
